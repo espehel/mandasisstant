@@ -10,7 +10,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::create_session,
             commands::start_listening,
-            commands::stop_listening
+            commands::stop_listening,
+            commands::translate
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

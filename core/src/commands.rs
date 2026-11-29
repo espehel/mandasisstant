@@ -9,6 +9,7 @@ use tauri::ipc::Channel;
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Manager, State};
 
+use crate::apple_bridge::{self, Language};
 use crate::speech::{ListeningEvent, Session};
 
 // Async callers wait without blocking a runtime thread. The owned guard moves into
@@ -73,4 +74,13 @@ pub async fn stop_listening(state: State<'_, SessionState>) -> Result<(), String
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Translates `text` on-device from `from` into `to`. Errs with a message to show the user, such as
+/// which languages to download in System Settings.
+#[tauri::command]
+pub async fn translate(text: String, from: Language, to: Language) -> Result<String, String> {
+    spawn_blocking(move || apple_bridge::translate(&text, from, to))
+        .await
+        .map_err(|e| e.to_string())?
 }

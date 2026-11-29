@@ -11,7 +11,7 @@ Build a macOS desktop app that translates between English and Mandarin Chinese f
   - `AppleBridgeCore`: language-detection, translation and microphone-permission logic as a clean, plain Swift API (async where the Apple API is). No FFI concerns here.
   - `AppleBridgeFFI`: thin `@_cdecl` wrappers that only convert types and forward calls to Core.
   - `bridge-test`: small executable that calls Core directly and prints results, for testing without Tauri.
-- `lib.rs` registers the command handlers and their `SessionState`. The speech commands are `create_session`, `start_listening` and `stop_listening`; `translate` is planned for Phase 6. `create_session` initializes the session once without opening the microphone. Start/stop reuse it. From Phase 3 on, transcripts stream to the frontend over a `tauri::ipc::Channel` passed to `start_listening` (ordered, scoped to one listening run, no global listener to clean up). Each message is a `ListeningEvent`: `speechStarted` when the VAD hears speech, a `transcript` (text and detected language, from Phase 4) for each segment, and `speechEnded` once everything heard is transcribed. The session screen shows an inline indicator between start and end.
+- `lib.rs` registers the command handlers and their `SessionState`. The speech commands are `create_session`, `start_listening` and `stop_listening`; `translate` (Phase 6) translates text through the Swift bridge. `create_session` initializes the session once without opening the microphone. Start/stop reuse it. From Phase 3 on, transcripts stream to the frontend over a `tauri::ipc::Channel` passed to `start_listening` (ordered, scoped to one listening run, no global listener to clean up). Each message is a `ListeningEvent`: `speechStarted` when the VAD hears speech, a `transcript` (text and detected language, from Phase 4) for each segment, and `speechEnded` once everything heard is transcribed. The session screen shows an inline indicator between start and end.
 - Pinyin is generated in the frontend with the `pinyin-pro` npm package.
 
 Speech data flow (from Phase 3):
@@ -86,6 +86,7 @@ Still open:
   - The session worker is long-lived, so it gets its own `std::thread` and decodes each finished segment there.
   - Only one thread at a time uses the recognizer and VAD. The cpal callback only downmixes and sends.
   - Commands are `async`; blocking model loading, microphone setup, worker joins and FFI calls run in `spawn_blocking`.
+  - Translation answers through the main dispatch queue. The `translate` FFI blocks its calling thread on a Swift `Task`, so it only returns while the main thread runs the app's event loop, and it must never run on the main thread (a dispatch precondition crashes instead of deadlocking). `cargo test` blocks the main thread, so Rust tests can't call it; `bridge-test` and the app cover translation.
   - An async mutex serializes session creation and start/stop through completion, including loading and worker joins. Callers wait asynchronously; the owned guard moves into `spawn_blocking` so another operation cannot begin before the native work finishes.
 - Strings passed across the Swift FFI must be freed correctly.
 - Don't rely on memory for API details that may have changed. That includes Tauri v2 config, swift-rs usage, ts-rs 12, the sherpa-onnx Rust API, cpal 0.18, and the macOS 26 NaturalLanguage, Translation and AVFAudio APIs. The official sherpa-onnx examples pin cpal 0.16: in 0.18, `play()` is required and `SampleRate` is a plain `u32`. Check current docs or crate sources when unsure.
@@ -175,17 +176,22 @@ This replaces a "hello from Swift" placeholder: detection is the first real call
     - Speaking an English sentence and then a Mandarin one shows each transcript with the correct label.
     - Sessions saved before this phase are gone from the side menu, without an error.
 
-### Phase 5: Core translation logic - TODO
+### Phase 5: Core translation logic - Done
 - Implement translation in `AppleBridgeCore` (en ↔ zh-Hans), including the language-availability check.
+  - `AppleBridge.translate(_:from:to:) async throws -> String` takes `NLLanguage`, like `detectLanguage` returns. Its raw value keeps the script (`zh-Hans`), whereas a `Locale.Language` reports `zh`, and System Settings lists Chinese (Simplified) and (Traditional) separately.
+  - `LanguageAvailability.status(from:to:)`: `.installed` translates with `TranslationSession(installedSource:target:)`, which never downloads; `.supported` throws an error naming both languages and System Settings → General → Language & Region → Translation Languages; `.unsupported` throws an error saying so.
 - Make `bridge-test` translate sample strings in both directions and print the results.
 - Done when: `swift run bridge-test` prints correct translations.
 
-### Phase 6: Text translation in the app - TODO
+### Phase 6: Text translation in the app - Done
 - Add a `translate` Tauri command that calls Core through the Phase 4 bridge, with the source and target given as Phase 4's `Language`.
-- Extend the UI with:
+  - `AppleBridgeFFI`: `@_cdecl("translate")` takes the text and two `NLLanguage` codes and returns a `TranslationResult` object (`text`, `succeeded`): the translation, or the error message to show. Rust mirrors it with a `#[repr(C)]` struct; `text` stays the first field so `SRObject` finds the fields after the `NSObject` header. See Constraints → Threading for how it waits.
+  - `core/src/apple_bridge.rs`: `translate(text, from, to) -> Result<String, String>`. `Language` also derives `Deserialize` for the command arguments.
+  - `ui/translation.ts` owns the `invoke` call.
+- Extend the UI with a Translate screen, opened by a round button next to Home in the header (its icon turns bold while the screen is open). It keeps the past-sessions sidebar and has:
   - A text input.
   - A language toggle. It sets the direction for typed text only: the speech model is bilingual, and session transcripts translate from their detected language (Phase 7).
-  - An output showing the translation, Chinese characters and pinyin (via `pinyin-pro`, with tone marks).
+  - An output showing the translation, Chinese characters and pinyin (via `pinyin-pro`, with tone marks): the original text muted, then the translation, with pinyin under whichever is Chinese. ⌘↩ translates from the text field.
 - Done when: typed text translates in both directions in the app, with pinyin for the Chinese side.
 
 ### Phase 7: Speech → translation in the bundled app - TODO
@@ -207,7 +213,7 @@ This replaces a "hello from Swift" placeholder: detection is the first real call
 ## Conventions
 - Keep `AppleBridgeFFI` thin; Apple framework logic belongs in Core. Speech logic lives in `core/src/speech.rs` (recognizer loading and segment decoding) and `core/src/speech/`: `session.rs` owns the reusable lifecycle, `microphone.rs` captures/downmixes audio, and `transcription.rs` runs resampling and VAD.
 - `lib.rs` wires up managed state and command registration. Tauri handlers live in `core/src/commands.rs`: they serialize session operations, resolve bundled paths, move blocking work to `spawn_blocking`, and turn `Channel`s into callbacks. The speech modules don't depend on Tauri.
-- Each feature's commands have a matching TypeScript module that owns their `invoke` calls and payload types (`ui/speech.ts`). Components call those functions, never `invoke` directly.
+- Each feature's commands have a matching TypeScript module that owns their `invoke` calls and payload types (`ui/speech.ts`, `ui/translation.ts`). Components call those functions, never `invoke` directly.
 - On the Rust side of the bridge, `core/src/apple_bridge.rs` holds the swift-rs declarations and exposes safe functions over plain Rust types. FFI and `unsafe` code stay in that module.
 - Rust types sent to the frontend derive `ts_rs::TS` with `#[ts(export)]`. The generated files in `ui/bindings/` are committed and never edited by hand; regenerate them with `cargo test export_bindings` from `core/`. The feature's TypeScript module re-exports them.
 - `sherpa-onnx` is the only ML runtime. Don't add the `ort` crate or `sherpa-rs`: their onnxruntime and protobuf symbols would clash with the static library.
