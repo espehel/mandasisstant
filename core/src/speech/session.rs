@@ -7,7 +7,7 @@ use std::thread::{self, JoinHandle};
 
 use sherpa_onnx::{LinearResampler, OfflineRecognizer};
 
-use super::{MODEL_DIR, Transcript, load_recognizer, microphone, transcription};
+use super::{ListeningEvent, MODEL_DIR, load_recognizer, microphone, transcription};
 
 pub struct Session {
     recognizer: Arc<OfflineRecognizer>,
@@ -29,11 +29,11 @@ impl Session {
         })
     }
 
-    /// Opens the microphone and sends transcripts in order on a dedicated worker thread.
+    /// Opens the microphone and sends listening events in order on a dedicated worker thread.
     /// Callback failures end the worker and are returned by `stop_listening`.
     pub fn start_listening(
         &mut self,
-        on_transcript: impl FnMut(Transcript) -> Result<(), String> + Send + 'static,
+        on_event: impl FnMut(ListeningEvent) -> Result<(), String> + Send + 'static,
     ) -> Result<(), String> {
         if self.listening.is_some() {
             return Err("Already listening.".into());
@@ -59,7 +59,7 @@ impl Session {
                     resampler,
                     &vad,
                     &recognizer,
-                    on_transcript,
+                    on_event,
                     transcription::MAX_SEGMENT_SAMPLES,
                 )
             })

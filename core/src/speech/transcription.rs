@@ -7,7 +7,7 @@ use sherpa_onnx::{
     LinearResampler, OfflineRecognizer, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector,
 };
 
-use super::{Transcript, transcribe};
+use super::{ListeningEvent, Transcript, transcribe};
 use crate::apple_bridge::detect_language;
 
 /// Silero VAD only accepts 16 kHz, so the worker resamples the microphone to this rate.
@@ -20,14 +20,15 @@ const VAD_WINDOW: usize = 512;
 pub(super) const MAX_SEGMENT_SAMPLES: usize = 15 * SAMPLE_RATE as usize;
 
 /// Feeds the audio to the VAD and sends the transcript of each finished speech segment, with its
-/// detected language, cutting segments at `max_segment_samples`. Runs until the audio channel
-/// closes, then flushes the VAD so trailing speech is transcribed too.
+/// detected language, cutting segments at `max_segment_samples`. Also reports when speech starts
+/// and when everything heard has been transcribed. Runs until the audio channel closes, then
+/// flushes the VAD so trailing speech is transcribed too.
 pub(super) fn run(
     chunks: Receiver<Vec<f32>>,
     resampler: Option<LinearResampler>,
     vad: &VoiceActivityDetector,
     recognizer: &OfflineRecognizer,
-    mut on_transcript: impl FnMut(Transcript) -> Result<(), String>,
+    mut on_event: impl FnMut(ListeningEvent) -> Result<(), String>,
     max_segment_samples: usize,
 ) -> Result<(), String> {
     // 16 kHz samples that don't fill a VAD window yet.
@@ -35,6 +36,8 @@ pub(super) fn run(
     // Samples fed while the VAD has been extending its current speech segment.
     let mut segment_samples = 0;
     let mut heard_audio = false;
+    // Whether the frontend was last told that speech started (true) or ended (false).
+    let mut reported_speech = false;
 
     for chunk in chunks {
         heard_audio |= chunk.iter().any(|&sample| sample != 0.0);
@@ -55,17 +58,20 @@ pub(super) fn run(
                 // negative-length segment. Send the cut segment, then reset so the next starts
                 // cleanly (reset also drops queued segments, hence sending first).
                 vad.flush();
-                send_finished_segments(vad, recognizer, &mut on_transcript)?;
+                send_finished_segments(vad, recognizer, &mut on_event)?;
                 vad.reset();
                 segment_samples = 0;
             }
         }
         pending.drain(..full_windows);
-        send_finished_segments(vad, recognizer, &mut on_transcript)?;
+        send_finished_segments(vad, recognizer, &mut on_event)?;
+        // After sending, nothing is queued, so "not detected" means everything is transcribed.
+        report_speech(vad.detected(), &mut reported_speech, &mut on_event)?;
     }
 
     vad.flush();
-    send_finished_segments(vad, recognizer, &mut on_transcript)?;
+    send_finished_segments(vad, recognizer, &mut on_event)?;
+    report_speech(false, &mut reported_speech, &mut on_event)?;
 
     // CoreAudio doesn't report a denied microphone; it delivers silence instead.
     if !heard_audio {
@@ -82,17 +88,34 @@ pub(super) fn run(
 fn send_finished_segments(
     vad: &VoiceActivityDetector,
     recognizer: &OfflineRecognizer,
-    on_transcript: &mut impl FnMut(Transcript) -> Result<(), String>,
+    on_event: &mut impl FnMut(ListeningEvent) -> Result<(), String>,
 ) -> Result<(), String> {
     while let Some(segment) = vad.front() {
         let text = transcribe(recognizer, SAMPLE_RATE, segment.samples())?;
         vad.pop();
         if !text.is_empty() {
             let language = detect_language(&text);
-            on_transcript(Transcript { language, text })?;
+            on_event(ListeningEvent::Transcript(Transcript { language, text }))?;
         }
     }
     Ok(())
+}
+
+/// Sends `SpeechStarted` or `SpeechEnded` when `speech` differs from what was last reported.
+fn report_speech(
+    speech: bool,
+    reported_speech: &mut bool,
+    on_event: &mut impl FnMut(ListeningEvent) -> Result<(), String>,
+) -> Result<(), String> {
+    if speech == *reported_speech {
+        return Ok(());
+    }
+    *reported_speech = speech;
+    on_event(if speech {
+        ListeningEvent::SpeechStarted
+    } else {
+        ListeningEvent::SpeechEnded
+    })
 }
 
 /// Loads a Silero VAD for one session; it keeps state between windows, so it isn't shared.
@@ -145,12 +168,12 @@ mod tests {
     }
 
     /// Runs the session worker over `audio`, delivered in 10 ms chunks as CoreAudio does, and
-    /// returns the transcripts it sent.
+    /// returns the events it sent.
     fn run_worker(
         audio: &[f32],
         sample_rate: i32,
         max_segment_samples: usize,
-    ) -> Result<Vec<Transcript>, String> {
+    ) -> Result<Vec<ListeningEvent>, String> {
         let recognizer = load_recognizer(&model_dir()).unwrap();
         let vad = load_vad(&models_dir().join("silero_vad.onnx")).unwrap();
         let resampler = (sample_rate != SAMPLE_RATE)
@@ -160,20 +183,41 @@ mod tests {
             sender.send(chunk.to_vec()).unwrap();
         }
         drop(sender);
-        let mut transcripts = Vec::new();
+        let mut events = Vec::new();
 
         run(
             chunks,
             resampler,
             &vad,
             &recognizer,
-            |transcript| {
-                transcripts.push(transcript);
+            |event| {
+                events.push(event);
                 Ok(())
             },
             max_segment_samples,
         )?;
-        Ok(transcripts)
+        Ok(events)
+    }
+
+    fn transcripts(events: &[ListeningEvent]) -> Vec<&Transcript> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                ListeningEvent::Transcript(transcript) => Some(transcript),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn kinds(events: &[ListeningEvent]) -> Vec<&'static str> {
+        events
+            .iter()
+            .map(|event| match event {
+                ListeningEvent::SpeechStarted => "speechStarted",
+                ListeningEvent::Transcript(_) => "transcript",
+                ListeningEvent::SpeechEnded => "speechEnded",
+            })
+            .collect()
     }
 
     /// Streams two utterances, each after a pause, at 48 kHz like a typical microphone, and closes
@@ -188,7 +232,8 @@ mod tests {
             .unwrap()
             .resample(&audio_16k, true);
 
-        let transcripts = run_worker(&audio_48k, 48_000, MAX_SEGMENT_SAMPLES).unwrap();
+        let events = run_worker(&audio_48k, 48_000, MAX_SEGMENT_SAMPLES).unwrap();
+        let transcripts = transcripts(&events);
 
         // Punctuation can differ slightly from decoding each file whole, so check the endings.
         assert_eq!(transcripts.len(), 2, "{transcripts:?}");
@@ -209,6 +254,19 @@ mod tests {
             ],
             "{transcripts:?}"
         );
+        // Each segment's transcript arrives between its start and end of speech.
+        assert_eq!(
+            kinds(&events),
+            [
+                "speechStarted",
+                "transcript",
+                "speechEnded",
+                "speechStarted",
+                "transcript",
+                "speechEnded"
+            ],
+            "{events:?}"
+        );
     }
 
     /// Cutting a segment mid-speech once left the VAD producing an empty segment, whose decode
@@ -221,13 +279,25 @@ mod tests {
             .collect();
         let two_seconds = 2 * SAMPLE_RATE as usize;
 
-        let uncut = run_worker(&audio, SAMPLE_RATE, MAX_SEGMENT_SAMPLES).unwrap();
-        let cut = run_worker(&audio, SAMPLE_RATE, two_seconds).unwrap();
+        let uncut_events = run_worker(&audio, SAMPLE_RATE, MAX_SEGMENT_SAMPLES).unwrap();
+        let cut_events = run_worker(&audio, SAMPLE_RATE, two_seconds).unwrap();
+        let (uncut, cut) = (transcripts(&uncut_events), transcripts(&cut_events));
 
         assert!(cut.len() > uncut.len(), "{uncut:?}\n{cut:?}");
         assert!(
             cut.last().unwrap().text.ends_with("什么意思啊？"),
             "{cut:?}"
+        );
+        // Cutting and resetting the VAD still ends every start of speech, in turn.
+        let speech_kinds: Vec<_> = kinds(&cut_events)
+            .into_iter()
+            .filter(|kind| *kind != "transcript")
+            .collect();
+        assert!(
+            speech_kinds
+                .chunks(2)
+                .all(|pair| pair == ["speechStarted", "speechEnded"]),
+            "{cut_events:?}"
         );
     }
 

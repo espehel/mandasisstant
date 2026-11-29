@@ -2,10 +2,11 @@
 // argument casing or payloads at runtime, so keep this file aligned with the Rust signatures. The
 // payload types are generated from Rust by ts-rs (`cargo test export_bindings` in core/).
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Transcript } from "./bindings/Transcript";
+import type { ListeningEvent } from "./bindings/ListeningEvent";
 
 export type { Language } from "./bindings/Language";
-export type { Transcript };
+export type { ListeningEvent };
+export type { Transcript } from "./bindings/Transcript";
 
 /** Creates the reusable speech session if needed, without opening the microphone. */
 export function createSession(): Promise<void> {
@@ -13,12 +14,12 @@ export function createSession(): Promise<void> {
 }
 
 /**
- * Opens the microphone in the created session and calls `onTranscript` with each segment and its
- * detected language, in order, until `stopListening`. Rejects with an error message if listening
- * couldn't start.
+ * Opens the microphone in the created session and calls `onEvent`, in order, until `stopListening`:
+ * when speech starts, with each transcribed segment and its detected language, and when everything
+ * heard has been transcribed. Rejects with an error message if listening couldn't start.
  */
-export function startListening(onTranscript: (transcript: Transcript) => void): Promise<void> {
-  return invoke("start_listening", { onTranscript: new Channel<Transcript>(onTranscript) });
+export function startListening(onEvent: (event: ListeningEvent) => void): Promise<void> {
+  return invoke("start_listening", { onEvent: new Channel<ListeningEvent>(onEvent) });
 }
 
 /**

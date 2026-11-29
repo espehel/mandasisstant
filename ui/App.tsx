@@ -3,13 +3,21 @@ import AppHeader from "./AppHeader";
 import SessionScreen, { type Mic } from "./SessionScreen";
 import WelcomeScreen from "./WelcomeScreen";
 import { loadSessions, saveSessions, type Session } from "./sessions";
-import { createSession, startListening, stopListening, type Transcript } from "./speech";
+import {
+  createSession,
+  startListening,
+  stopListening,
+  type ListeningEvent,
+  type Transcript,
+} from "./speech";
 
 export default function App() {
   const [sessions, setSessions] = useState(loadSessions);
   const [openSessionId, setOpenSessionId] = useState<string | null>(null);
   // Always refers to the open session: leaving a session closes the microphone first.
   const [mic, setMic] = useState<Mic>({ kind: "paused" });
+  // Whether the open session hears speech whose transcript hasn't arrived yet.
+  const [hearingSpeech, setHearingSpeech] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const openSession = sessions.find((session) => session.id === openSessionId);
 
@@ -33,11 +41,26 @@ export default function App() {
     );
   }
 
+  function handleListeningEvent(sessionId: string, event: ListeningEvent) {
+    switch (event.kind) {
+      case "speechStarted":
+        setHearingSpeech(true);
+        break;
+      case "transcript":
+        appendTranscript(sessionId, { language: event.language, text: event.text });
+        break;
+      case "speechEnded":
+        setHearingSpeech(false);
+        break;
+    }
+  }
+
   async function listen(sessionId: string) {
     setMic({ kind: "starting" });
+    setHearingSpeech(false);
     try {
       await createSession();
-      await startListening((transcript) => appendTranscript(sessionId, transcript));
+      await startListening((event) => handleListeningEvent(sessionId, event));
       setMic({ kind: "listening" });
     } catch (error) {
       setMic({ kind: "failed", message: String(error) });
@@ -85,6 +108,7 @@ export default function App() {
         <SessionScreen
           session={openSession}
           mic={mic}
+          hearingSpeech={hearingSpeech}
           onPlay={() => listen(openSession.id)}
           onPause={pause}
         />

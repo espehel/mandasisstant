@@ -15,13 +15,27 @@ use crate::apple_bridge::Language;
 
 pub use session::Session;
 
-/// One transcribed speech segment, sent to the frontend as soon as it's ready.
+/// One transcribed speech segment.
 #[derive(Debug, Serialize, TS)]
 #[ts(export)]
 pub struct Transcript {
     /// `null` when the text gives no clue, such as digits only.
     pub language: Option<Language>,
     pub text: String,
+}
+
+/// What a listening session reports to the frontend, in order.
+#[derive(Debug, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum ListeningEvent {
+    /// The VAD hears speech. Its transcript follows once the speaker pauses.
+    SpeechStarted,
+    /// A finished speech segment, sent as soon as it's transcribed.
+    Transcript(Transcript),
+    /// Everything heard so far has been transcribed. Segments that decode to nothing send no
+    /// transcript, but still end with this.
+    SpeechEnded,
 }
 
 /// X-ASR model inside the models directory, downloaded by `scripts/fetch-models.sh`.
