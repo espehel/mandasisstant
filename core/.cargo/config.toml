@@ -2,3 +2,5 @@
 # deployment target here too. Keep in sync with MACOS_MIN_VERSION in build.rs.
 [env]
 MACOSX_DEPLOYMENT_TARGET = "26.0"
+# Where `cargo test export_bindings` writes the ts-rs TypeScript types (relative to core/).
+TS_RS_EXPORT_DIR = { value = "../ui/bindings", relative = true }

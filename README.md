@@ -16,8 +16,10 @@ Translation framework: offline, no API costs.
 | Path | What |
 | --- | --- |
 | `ui/` | React + TypeScript frontend (Vite) |
+| `ui/bindings/` | TypeScript types generated from Rust IPC payloads by ts-rs; regenerate with `cargo test export_bindings` in `core/`, don't edit |
 | `core/` | Tauri v2 Rust backend; `build.rs` compiles and links the Swift package via swift-rs |
 | `core/src/lib.rs` | App setup, managed session state and command registration |
+| `core/src/apple_bridge.rs` | Safe Rust wrappers around the Swift bridge (language detection) |
 | `core/src/commands.rs` | Tauri handlers that create a reusable session and serialize start/stop operations |
 | `core/src/speech.rs` | Recognizer loading and individual speech-segment decoding (sherpa-onnx) |
 | `core/src/speech/session.rs` | Reusable session lifecycle: create once, start and stop listening |
@@ -25,7 +27,7 @@ Translation framework: offline, no API costs.
 | `core/src/speech/transcription.rs` | Listening worker: resampling, voice activity detection and ordered transcripts |
 | `scripts/fetch-models.sh` | Downloads the speech and VAD models into `core/models/` (gitignored) |
 | `AppleBridge/` | Swift package |
-| `AppleBridge/Sources/AppleBridgeCore` | Translation and microphone-permission logic as a plain async Swift API |
+| `AppleBridge/Sources/AppleBridgeCore` | Language detection, translation and microphone-permission logic as a plain Swift API |
 | `AppleBridge/Sources/AppleBridgeFFI` | Thin `@_cdecl` wrappers around Core, called from Rust |
 | `AppleBridge/Sources/bridge-test` | CLI that calls Core directly, for testing without Tauri |
 

@@ -1,9 +1,11 @@
+import type { Language, Transcript } from "./speech";
+
 /** Everything transcribed from "Start session" on, across pauses. */
 export type Session = {
   id: string;
   /** Milliseconds since the Unix epoch. */
   startedAt: number;
-  transcripts: string[];
+  transcripts: Transcript[];
 };
 
 const STORAGE_KEY = "sessions";
@@ -21,7 +23,7 @@ export function hasTranscripts(session: Session) {
   return session.transcripts.length > 0;
 }
 
-/** Returns the saved sessions, newest first. */
+/** Returns the saved sessions, newest first. Sessions that fail validation are dropped. */
 export function loadSessions(): Session[] {
   const stored = localStorage.getItem(STORAGE_KEY);
   if (stored === null) {
@@ -47,6 +49,24 @@ function isSession(value: unknown): value is Session {
     typeof value.startedAt === "number" &&
     "transcripts" in value &&
     Array.isArray(value.transcripts) &&
-    value.transcripts.every((transcript) => typeof transcript === "string")
+    value.transcripts.every(isTranscript)
   );
+}
+
+function isTranscript(value: unknown): value is Transcript {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "text" in value &&
+    typeof value.text === "string" &&
+    "language" in value &&
+    (value.language === null || isLanguage(value.language))
+  );
+}
+
+// Typed as a Record so TypeScript flags this list when a language is added on the Rust side.
+const languages: Record<Language, true> = { en: true, "zh-Hans": true };
+
+function isLanguage(value: unknown): value is Language {
+  return typeof value === "string" && Object.keys(languages).includes(value);
 }

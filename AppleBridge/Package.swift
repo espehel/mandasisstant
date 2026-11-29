@@ -21,7 +21,8 @@ let package = Package(
         .package(url: "https://github.com/Brendonovich/swift-rs", exact: "1.0.9"),
     ],
     targets: [
-        // Translation and microphone-permission logic, as a plain async Swift API. No FFI concerns.
+        // Language detection, translation and microphone-permission logic, as a plain Swift API.
+        // No FFI concerns.
         .target(name: "AppleBridgeCore"),
 
         // Thin @_cdecl wrappers: convert types and forward to AppleBridgeCore.

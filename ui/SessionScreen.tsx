@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Session } from "./sessions";
+import type { Language } from "./speech";
 
 export type Mic =
   | { kind: "paused" }
@@ -35,8 +36,21 @@ export default function SessionScreen({ session, mic, onPlay, onPause }: Session
               <ol className="space-y-4">
                 {session.transcripts.map((transcript, index) => (
                   // Transcripts are only ever appended, so an index is a stable key.
-                  <li key={index} className="text-2xl leading-relaxed">
-                    {transcript}
+                  <li key={index} className="flex items-baseline gap-3">
+                    {/* Fixed width keeps the texts aligned, with or without a label. */}
+                    <span className="w-12 shrink-0">
+                      {transcript.language && (
+                        <span lang={transcript.language} className="badge badge-ghost badge-sm">
+                          {languageLabels[transcript.language]}
+                        </span>
+                      )}
+                    </span>
+                    <p
+                      lang={transcript.language ?? undefined}
+                      className="text-2xl leading-relaxed"
+                    >
+                      {transcript.text}
+                    </p>
                   </li>
                 ))}
               </ol>
@@ -73,6 +87,8 @@ export default function SessionScreen({ session, mic, onPlay, onPause }: Session
     </div>
   );
 }
+
+const languageLabels: Record<Language, string> = { en: "EN", "zh-Hans": "中文" };
 
 function MicStatus({ mic }: { mic: Mic }) {
   switch (mic.kind) {

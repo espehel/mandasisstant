@@ -7,9 +7,22 @@ mod transcription;
 use std::path::Path;
 use std::time::Instant;
 
+use serde::Serialize;
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
+use ts_rs::TS;
+
+use crate::apple_bridge::Language;
 
 pub use session::Session;
+
+/// One transcribed speech segment, sent to the frontend as soon as it's ready.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct Transcript {
+    /// `null` when the text gives no clue, such as digits only.
+    pub language: Option<Language>,
+    pub text: String,
+}
 
 /// X-ASR model inside the models directory, downloaded by `scripts/fetch-models.sh`.
 const MODEL_DIR: &str = "sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03";
