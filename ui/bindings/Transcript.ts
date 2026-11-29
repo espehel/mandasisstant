@@ -2,7 +2,7 @@
 import type { Language } from "./Language";
 
 /**
- * One transcribed speech segment, sent to the frontend as soon as it's ready.
+ * One transcribed speech segment.
  */
 export type Transcript = { 
 /**

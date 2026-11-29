@@ -12,27 +12,38 @@ export type Mic =
 type SessionScreenProps = {
   session: Session;
   mic: Mic;
+  /** The microphone hears speech whose transcript hasn't arrived yet. */
+  hearingSpeech: boolean;
   onPlay: () => void;
   onPause: () => void;
 };
 
-export default function SessionScreen({ session, mic, onPlay, onPause }: SessionScreenProps) {
+export default function SessionScreen({
+  session,
+  mic,
+  hearingSpeech,
+  onPlay,
+  onPause,
+}: SessionScreenProps) {
   const isListening = mic.kind === "listening";
   const isBusy = mic.kind === "starting" || mic.kind === "stopping";
+  // Also while stopping, which transcribes the trailing speech. Hidden once the microphone is
+  // closed, so a worker that failed before reporting the end can't leave it behind.
+  const showsSpeech = hearingSpeech && (isListening || mic.kind === "stopping");
   const transcriptEnd = useRef<HTMLDivElement>(null);
   const transcriptCount = session.transcripts.length;
 
-  // Keep the newest transcript in view as segments arrive.
+  // Keep the newest transcript, or the speech indicator, in view.
   useEffect(() => {
     transcriptEnd.current?.scrollIntoView({ block: "end" });
-  }, [transcriptCount]);
+  }, [transcriptCount, showsSpeech]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <main className="flex-1 overflow-y-auto rounded-box bg-base-100">
         <div className="mx-auto max-w-2xl px-6 py-8">
           <div aria-live="polite">
-            {transcriptCount > 0 ? (
+            {transcriptCount > 0 || showsSpeech ? (
               <ol className="space-y-4">
                 {session.transcripts.map((transcript, index) => (
                   // Transcripts are only ever appended, so an index is a stable key.
@@ -53,6 +64,7 @@ export default function SessionScreen({ session, mic, onPlay, onPause }: Session
                     </p>
                   </li>
                 ))}
+                {showsSpeech && <SpeechIndicator />}
               </ol>
             ) : (
               <p className="text-center text-base-content/60">
@@ -89,6 +101,19 @@ export default function SessionScreen({ session, mic, onPlay, onPause }: Session
 }
 
 const languageLabels: Record<Language, string> = { en: "EN", "zh-Hans": "中文" };
+
+/** Inline placeholder for speech being heard and transcribed, replaced by its transcript. */
+function SpeechIndicator() {
+  return (
+    // Hidden from screen readers: the live region announces the transcript that replaces it.
+    <li aria-hidden="true" className="flex items-baseline gap-3">
+      <span className="w-12 shrink-0" />
+      <p className="text-2xl leading-relaxed">
+        <span className="loading loading-dots loading-md align-middle text-base-content/40" />
+      </p>
+    </li>
+  );
+}
 
 function MicStatus({ mic }: { mic: Mic }) {
   switch (mic.kind) {

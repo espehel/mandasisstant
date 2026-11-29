@@ -11,7 +11,7 @@ Build a macOS desktop app that translates between English and Mandarin Chinese f
   - `AppleBridgeCore`: language-detection, translation and microphone-permission logic as a clean, plain Swift API (async where the Apple API is). No FFI concerns here.
   - `AppleBridgeFFI`: thin `@_cdecl` wrappers that only convert types and forward calls to Core.
   - `bridge-test`: small executable that calls Core directly and prints results, for testing without Tauri.
-- `lib.rs` registers the command handlers and their `SessionState`. The speech commands are `create_session`, `start_listening` and `stop_listening`; `translate` is planned for Phase 6. `create_session` initializes the session once without opening the microphone. Start/stop reuse it. From Phase 3 on, transcripts stream to the frontend over a `tauri::ipc::Channel` passed to `start_listening` (ordered, scoped to one listening run, no global listener to clean up). From Phase 4, each message is a `Transcript` holding the text and its detected language.
+- `lib.rs` registers the command handlers and their `SessionState`. The speech commands are `create_session`, `start_listening` and `stop_listening`; `translate` is planned for Phase 6. `create_session` initializes the session once without opening the microphone. Start/stop reuse it. From Phase 3 on, transcripts stream to the frontend over a `tauri::ipc::Channel` passed to `start_listening` (ordered, scoped to one listening run, no global listener to clean up). Each message is a `ListeningEvent`: `speechStarted` when the VAD hears speech, a `transcript` (text and detected language, from Phase 4) for each segment, and `speechEnded` once everything heard is transcribed. The session screen shows an inline indicator between start and end.
 - Pinyin is generated in the frontend with the `pinyin-pro` npm package.
 
 Speech data flow (from Phase 3):
@@ -23,7 +23,7 @@ cpal input callback (device's native rate, downmixed to mono f32)
       resample to 16 kHz → Silero VAD (512-sample windows)
       each finished speech segment → X-ASR OfflineRecognizer → text
       (Phase 4: text → AppleBridge NLLanguageRecognizer → Transcript { language, text })
-  → Channel<string> (Channel<Transcript> from Phase 4) → React
+  → Channel<ListeningEvent> (speechStarted, transcript, speechEnded) → React
       (Phase 7: → invoke("translate") from the detected language → Swift Translation → pinyin-pro)
 ```
 
@@ -219,8 +219,8 @@ Not part of the phases above. Pick it up only after Phase 7, and only if I ask f
 ### Live partial transcripts
 - While the VAD reports active speech, re-decode the current segment's audio about every 300 ms and send the result as a partial. The decode of the finished segment becomes the final, exactly as in Phase 3.
 - Drain queued audio before each decode, so a slow decode lowers the partial rate instead of building a backlog. The worker's 15 s segment cap keeps decode cost bounded.
-- Change the Channel payload to `{ kind: "partial" | "final"; text: string }`.
-- In the UI, show the in-progress partial below the transcript list and replace it with the final when the segment ends. Translate finals only.
+- Add a `partial` variant (`{ kind: "partial"; text: string }`) to `ListeningEvent`; the existing `transcript` event is the final.
+- In the UI, show the in-progress partial in place of the speech indicator and replace it with the final when the segment ends. Translate finals only.
 - The reference pattern is the official `sense_voice_simulate_streaming_microphone.rs` example.
 - If re-decoding turns out too slow on the target Mac, use the X-ASR 480 ms streaming export (`OnlineRecognizer`) instead. It has constant decode cost but worse finals.
 - Done when: text appears and updates while I'm speaking, and each segment's final matches what Phase 3 produces.
