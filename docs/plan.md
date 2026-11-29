@@ -6,7 +6,7 @@ Build a macOS desktop app that translates between English and Mandarin Chinese f
 ## Architecture
 - **Tauri v2** app with a React + TypeScript frontend.
 - **Speech recognition in Rust** (`core/src/speech.rs` and `speech/`): the official `sherpa-onnx` crate handles voice activity detection (VAD) and recognition, and `cpal` captures the microphone. A reusable `Session` owns the recognizer and starts/stops listening.
-- **Swift package** (`AppleBridge/`) in the same repo, linked into the Rust backend with the **swift-rs** crate (compiled via `SwiftLinker` in `build.rs`). It covers Apple framework work only: language detection, translation and the microphone permission request.
+- **Swift package** (`AppleBridge/`) in the same repo, linked into the Rust backend with the **swift-rs** crate (compiled via `SwiftLinker` in `build.rs`). It covers Apple framework work only: language detection, translation, the microphone permission request and (Phase 9) guessing characters from pinyin.
 - Swift package targets:
   - `AppleBridgeCore`: language-detection, translation and microphone-permission logic as a clean, plain Swift API (async where the Apple API is). No FFI concerns here.
   - `AppleBridgeFFI`: thin `@_cdecl` wrappers that only convert types and forward calls to Core.
@@ -210,6 +210,42 @@ This replaces a "hello from Swift" placeholder: detection is the first real call
   - Denying permission shows the error.
   - To retest: `tccutil reset Microphone no.noteless.mandasisstant`.
 
+### Phase 8: Voice input on the Translate screen - TODO
+- Add a microphone button to the Translate screen's text field. Pressing it starts listening with the reusable speech `Session`; pressing it again stops.
+- Each transcript is appended to the text field, so it can be edited before translating. Translating stays a separate action (the button or ⌘↩), and nothing is saved as a past session.
+- A transcript's detected language sets the direction toggle, so speaking Mandarin switches it to 中文 → English. A transcript whose `language` is `null` leaves the toggle as it is.
+- The microphone state stays in `App`, which allows one listening run at a time: `listen` takes where transcripts go (a session or the Translate screen), and navigating away closes the microphone first, as leaving a session does.
+- The button shows the starting, listening and speech-in-progress states. Listening errors, including a denied permission (Phase 7), show next to it.
+- No new commands: it reuses `create_session`, `start_listening` and `stop_listening`.
+- Done when, under `tauri dev` and in a `tauri build` bundle:
+  - Speaking an English sentence fills the field, and translating it shows the Chinese with pinyin.
+  - Speaking a Mandarin sentence switches the toggle to 中文 and translates into English.
+  - Stopping mid-sentence still adds that sentence.
+  - Navigating away while listening closes the microphone, and no past session appears for the dictation.
+
+### Phase 9: Type Mandarin as pinyin - TODO
+Type Mandarin without a Chinese input method: the on-device language model guesses the characters from pinyin without tones, and tone digits settle the syllables it gets wrong.
+
+- Input, when the toggle translates from 中文 and the text has no Chinese characters (text with Chinese characters translates as in Phase 6):
+  - Pinyin syllables without tone marks, with or without spaces (`wo xiang qu beijing`, `woxiangqubeijing`). `v` stands for ü (`nv`, `lv`).
+  - A digit 1–4 right after a syllable fixes its tone (`hao3`). At the end of a multi-syllable word it applies to the last syllable (`nihao3`). Syllables without a digit can have any tone.
+- Swift:
+  - `AppleBridgeCore`: `AppleBridge.guessCharacters(fromPinyin:) async throws -> String`, using the Foundation Models framework's on-device `SystemLanguageModel.default` and a `LanguageModelSession` whose instructions explain the input rules above. Use guided generation (`@Generable`) so the reply holds only the characters. Never use `PrivateCloudComputeLanguageModel`, which runs in the cloud.
+  - Check `availability` first and throw errors that say what to do: `appleIntelligenceNotEnabled` points to System Settings → Apple Intelligence & Siri, `modelNotReady` says the model is still downloading, and `deviceNotEligible` says this Mac can't run it.
+  - `AppleBridgeFFI`: `@_cdecl("guess_characters")` returns the same result shape as `translate` and waits the same way off the main thread. Check whether Foundation Models also answers through the main queue.
+  - `bridge-test`: print guesses for input without tones and with tone digits, including the `mai3`/`mai4` pair below.
+- Rust: `apple_bridge::guess_characters` and a `guess_characters` command. It rejects input that isn't pinyin (anything besides letters, tone digits 1–4, spaces, apostrophes and punctuation) before calling the model.
+- Frontend (`ui/translation.ts` owns the call): translating pinyin guesses the characters first, then translates them.
+  - The output's original line shows the guessed characters with their pinyin (as in Phase 6), so a wrong guess is visible. Adding tone digits and translating again corrects it.
+  - The button shows progress while guessing, and guessing errors show like translation errors. The placeholder mentions pinyin.
+- Needs Apple Intelligence turned on. The model supports Chinese (`supportedLanguages` included `zh` on 2026-11-29), but Apple Intelligence was off on the development Mac. Add the requirement to the README.
+- Done when, under `tauri dev`:
+  - `wo xiang qu beijing`, with or without spaces, shows 我想去北京 and translates to "I want to go to Beijing".
+  - Tone digits decide: `wo yao mai3 shu` gives 我要买书 ("I want to buy books") and `wo yao mai4 shu` gives 我要卖书 ("I want to sell books").
+  - With Apple Intelligence off, translating pinyin shows the error pointing to System Settings, while Chinese characters and English still translate.
+  - `swift run bridge-test` prints the same guesses.
+- Still open: how reliably the model follows tone digits. If it doesn't, check each guess against the digits with `String.applyingTransform(.mandarinToLatin, reverse: false)` and retry once, naming the mismatched syllables.
+
 ## Conventions
 - Keep `AppleBridgeFFI` thin; Apple framework logic belongs in Core. Speech logic lives in `core/src/speech.rs` (recognizer loading and segment decoding) and `core/src/speech/`: `session.rs` owns the reusable lifecycle, `microphone.rs` captures/downmixes audio, and `transcription.rs` runs resampling and VAD.
 - `lib.rs` wires up managed state and command registration. Tauri handlers live in `core/src/commands.rs`: they serialize session operations, resolve bundled paths, move blocking work to `spawn_blocking`, and turn `Channel`s into callbacks. The speech modules don't depend on Tauri.
@@ -220,7 +256,7 @@ This replaces a "hello from Swift" placeholder: detection is the first real call
 - Write a short README section documenting how to build, fetch the models, run `bridge-test`, install the Translation language packs (System Settings → General → Language & Region → Translation Languages), and reset the microphone permission. Credit sherpa-onnx and X-ASR (both Apache-2.0) and Silero VAD (MIT).
 
 ## Nice to have
-Not part of the phases above. Pick it up only after Phase 7, and only if I ask for it.
+Not part of the phases above. Pick it up only after Phase 9, and only if I ask for it.
 
 ### Live partial transcripts
 - While the VAD reports active speech, re-decode the current segment's audio about every 300 ms and send the result as a partial. The decode of the finished segment becomes the final, exactly as in Phase 3.
