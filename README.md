@@ -19,8 +19,8 @@ Translation framework: offline, no API costs.
 | `ui/bindings/` | TypeScript types generated from Rust IPC payloads by ts-rs; regenerate with `cargo test export_bindings` in `core/`, don't edit |
 | `core/` | Tauri v2 Rust backend; `build.rs` compiles and links the Swift package via swift-rs |
 | `core/src/lib.rs` | App setup, managed session state and command registration |
-| `core/src/apple_bridge.rs` | Safe Rust wrappers around the Swift bridge (language detection) |
-| `core/src/commands.rs` | Tauri handlers that create a reusable session and serialize start/stop operations |
+| `core/src/apple_bridge.rs` | Safe Rust wrappers around the Swift bridge (language detection and translation) |
+| `core/src/commands.rs` | Tauri handlers that create a reusable session, serialize start/stop operations and translate text |
 | `core/src/speech.rs` | Recognizer loading and individual speech-segment decoding (sherpa-onnx) |
 | `core/src/speech/session.rs` | Reusable session lifecycle: create once, start and stop listening |
 | `core/src/speech/microphone.rs` | Microphone capture (cpal) and downmixing to mono |
@@ -61,13 +61,17 @@ running `swift build` there also triggers a short Rust rebuild on the next `carg
 
 ## bridge-test
 
-Exercise the Swift core directly, without Tauri:
+Exercise the Swift core directly, without Tauri. It detects the language of a few sample
+sentences and translates others in both directions, which needs the translation languages below:
 
 ```sh
 cd AppleBridge
 swift build
 swift run bridge-test
 ```
+
+`cargo test` doesn't cover translation: Apple's Translation framework answers through the main
+dispatch queue, which the test harness never runs, so use bridge-test or the app.
 
 When run from Terminal, macOS attributes microphone permission prompts to Terminal (or your
 terminal app), not to Mandasisstant.
@@ -80,7 +84,7 @@ packs installed:
 **System Settings → General → Language & Region → Translation Languages**, then download
 **English** and **Chinese (Simplified)**.
 
-If they're missing, the app reports a clear error (added in Phase 5).
+If they're missing, translating shows an error naming the languages to download.
 
 ## Microphone permission
 
