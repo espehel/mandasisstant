@@ -1,4 +1,4 @@
-// Typed calls to the speech commands in src-tauri/src/commands.rs. `invoke` doesn't check command names,
+// Typed calls to the speech commands in core/src/commands.rs. `invoke` doesn't check command names,
 // argument casing or payloads at runtime, so keep this file aligned with the Rust signatures.
 import { Channel, invoke } from "@tauri-apps/api/core";
 

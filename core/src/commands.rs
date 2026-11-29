@@ -1,6 +1,6 @@
 //! Tauri command handlers. They only adapt IPC to the Tauri-independent logic behind them:
 //! resolve bundled paths, move blocking work off the async runtime, and turn channels into
-//! callbacks. Each command's TypeScript call lives in the matching module in `src/`.
+//! callbacks. Each command's TypeScript call lives in the matching module in `ui/`.
 
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ use crate::speech::Session;
 // spawn_blocking, keeping create/start/stop serialized until all native work has finished.
 pub type SessionState = Arc<Mutex<Option<Session>>>;
 
-/// Bundled from `src-tauri/models/` by `bundle.resources` in tauri.conf.json.
+/// Bundled from `core/models/` by `bundle.resources` in tauri.conf.json.
 const MODELS_DIR: &str = "models";
 
 /// Creates the reusable speech session without opening the microphone. Repeated calls reuse it.

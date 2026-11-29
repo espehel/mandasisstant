@@ -2,8 +2,8 @@ use std::{env, fs, path::PathBuf};
 
 /// Minimum macOS version for the whole app. Keep in sync with:
 ///   - AppleBridge/Package.swift            (platforms: [.macOS(.v26)])
-///   - src-tauri/tauri.conf.json            (bundle.macOS.minimumSystemVersion)
-///   - src-tauri/.cargo/config.toml         (MACOSX_DEPLOYMENT_TARGET)
+///   - core/tauri.conf.json                 (bundle.macOS.minimumSystemVersion)
+///   - core/.cargo/config.toml              (MACOSX_DEPLOYMENT_TARGET)
 ///
 /// `check_deployment_targets` fails the build if any of them drift.
 const MACOS_MIN_VERSION: &str = "26.0";
@@ -43,7 +43,7 @@ fn check_deployment_targets() {
     let env_target = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_default();
     assert_eq!(
         env_target, MACOS_MIN_VERSION,
-        "MACOSX_DEPLOYMENT_TARGET (src-tauri/.cargo/config.toml) must equal MACOS_MIN_VERSION in build.rs"
+        "MACOSX_DEPLOYMENT_TARGET (core/.cargo/config.toml) must equal MACOS_MIN_VERSION in build.rs"
     );
 
     let conf: serde_json::Value =
