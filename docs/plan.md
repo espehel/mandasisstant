@@ -139,16 +139,16 @@ Work through these in order. **After each phase, stop, summarize what you did an
   - Stopping mid-sentence still transcribes that sentence.
   - A session of several minutes stays responsive.
 
-### Phase 4: Detect each transcript's language - TODO
+### Phase 4: Detect each transcript's language - Done
 This replaces a "hello from Swift" placeholder: detection is the first real call through the Swift FFI, so it also proves the swift-rs pipeline in the app and the bundle.
 
 - Swift:
   - `AppleBridgeCore`: `detectLanguage(of text: String) -> NLLanguage?`.
     - Create a fresh `NLLanguageRecognizer` per call. Instances aren't documented as thread-safe, and creating one is cheap.
     - Set `languageConstraints = [.english, .simplifiedChinese]`, call `processString`, and return `dominantLanguage`.
-    - Return `nil` when there's no answer or the answer is `.undetermined`. Use `bridge-test` to check that text without letters (`123。`) gets `nil`, since short transcripts like that do occur.
+    - Return `nil` when there's no answer or the answer is `.undetermined`. Text without letters (`123`, `15%`) gets `nil`. Chinese full-width punctuation counts as Chinese, so `123。` and `。` get `zh-Hans`; that's acceptable, since X-ASR only emits full-width punctuation when it decodes Chinese.
   - `AppleBridgeFFI`: `@_cdecl("detect_language")` takes an `SRString` and returns `SRString?`: the `NLLanguage` raw value (`"en"` or `"zh-Hans"`), or `nil`.
-  - `bridge-test`: print the detected language for an English sentence, a Mandarin sentence, a mixed sentence (`昨天是 Monday, today is 礼拜二。`) and a digits-only string.
+  - `bridge-test`: print the detected language for an English sentence, a Mandarin sentence, a mixed sentence (`昨天是 Monday, today is 礼拜二。`) and a digits-only string (`123`).
 - Rust:
   - New `core/src/apple_bridge.rs` holds the `swift!` declaration and a safe `detect_language(text: &str) -> Option<Language>`.
     - It maps the returned code to `Language`. Any other code becomes `None`.

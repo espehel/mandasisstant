@@ -9,7 +9,7 @@ use tauri::ipc::Channel;
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Manager, State};
 
-use crate::speech::Session;
+use crate::speech::{Session, Transcript};
 
 // Async callers wait without blocking a runtime thread. The owned guard moves into
 // spawn_blocking, keeping create/start/stop serialized until all native work has finished.
@@ -37,17 +37,17 @@ pub async fn create_session(app: AppHandle, state: State<'_, SessionState>) -> R
     .map_err(|e| e.to_string())?
 }
 
-/// Opens the microphone and sends each transcribed speech segment over `on_transcript`, in order,
-/// until `stop_listening`.
+/// Opens the microphone and sends each transcribed speech segment, with its detected language, over
+/// `on_transcript`, in order, until `stop_listening`.
 #[tauri::command]
 pub async fn start_listening(
     state: State<'_, SessionState>,
-    on_transcript: Channel<String>,
+    on_transcript: Channel<Transcript>,
 ) -> Result<(), String> {
     let mut session = Arc::clone(&state).lock_owned().await;
-    let send_transcript = move |text| {
+    let send_transcript = move |transcript| {
         on_transcript
-            .send(text)
+            .send(transcript)
             .map_err(|e| format!("Couldn't send a transcript: {e}"))
     };
     spawn_blocking(move || {

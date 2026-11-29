@@ -30,6 +30,8 @@ swift-rs = "=1.0.9"
 # It bundles onnxruntime, so don't add `ort` or `sherpa-rs`: their symbols would clash.
 sherpa-onnx = "2.0.1"
 cpal = "0.18.2"
+# Generates the TypeScript types in ui/bindings/ from IPC payloads: `cargo test export_bindings`.
+ts-rs = "12.0.1"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

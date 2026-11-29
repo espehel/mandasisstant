@@ -3,7 +3,7 @@ import AppHeader from "./AppHeader";
 import SessionScreen, { type Mic } from "./SessionScreen";
 import WelcomeScreen from "./WelcomeScreen";
 import { loadSessions, saveSessions, type Session } from "./sessions";
-import { createSession, startListening, stopListening } from "./speech";
+import { createSession, startListening, stopListening, type Transcript } from "./speech";
 
 export default function App() {
   const [sessions, setSessions] = useState(loadSessions);
@@ -23,7 +23,7 @@ export default function App() {
   }, [sessions]);
 
   // Appends by id, so the trailing transcript lands in its session even after leaving it.
-  function appendTranscript(sessionId: string, transcript: string) {
+  function appendTranscript(sessionId: string, transcript: Transcript) {
     setSessions((current) =>
       current.map((session) =>
         session.id === sessionId

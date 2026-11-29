@@ -1,3 +1,4 @@
+mod apple_bridge;
 mod commands;
 mod speech;
 

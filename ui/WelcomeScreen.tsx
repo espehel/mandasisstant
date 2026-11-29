@@ -31,8 +31,11 @@ export default function WelcomeScreen({ sessions, onStart, onOpen }: WelcomeScre
                   onClick={() => onOpen(session.id)}
                 >
                   <span className="font-medium">{formatStartedAt(session)}</span>
-                  <span className="w-full truncate text-base-content/60">
-                    {session.transcripts[0]}
+                  <span
+                    lang={session.transcripts[0].language ?? undefined}
+                    className="w-full truncate text-base-content/60"
+                  >
+                    {session.transcripts[0].text}
                   </span>
                 </button>
               </li>

@@ -7,7 +7,8 @@ use sherpa_onnx::{
     LinearResampler, OfflineRecognizer, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector,
 };
 
-use super::transcribe;
+use super::{Transcript, transcribe};
+use crate::apple_bridge::detect_language;
 
 /// Silero VAD only accepts 16 kHz, so the worker resamples the microphone to this rate.
 pub(super) const SAMPLE_RATE: i32 = 16_000;
@@ -18,15 +19,15 @@ const VAD_WINDOW: usize = 512;
 /// so the worker cuts it here. Bounds both the wait for a transcript and its decode cost.
 pub(super) const MAX_SEGMENT_SAMPLES: usize = 15 * SAMPLE_RATE as usize;
 
-/// Feeds the audio to the VAD and sends the transcript of each finished speech segment, cutting
-/// segments at `max_segment_samples`. Runs until the audio channel closes, then flushes the VAD so
-/// trailing speech is transcribed too.
+/// Feeds the audio to the VAD and sends the transcript of each finished speech segment, with its
+/// detected language, cutting segments at `max_segment_samples`. Runs until the audio channel
+/// closes, then flushes the VAD so trailing speech is transcribed too.
 pub(super) fn run(
     chunks: Receiver<Vec<f32>>,
     resampler: Option<LinearResampler>,
     vad: &VoiceActivityDetector,
     recognizer: &OfflineRecognizer,
-    mut on_transcript: impl FnMut(String) -> Result<(), String>,
+    mut on_transcript: impl FnMut(Transcript) -> Result<(), String>,
     max_segment_samples: usize,
 ) -> Result<(), String> {
     // 16 kHz samples that don't fill a VAD window yet.
@@ -81,13 +82,14 @@ pub(super) fn run(
 fn send_finished_segments(
     vad: &VoiceActivityDetector,
     recognizer: &OfflineRecognizer,
-    on_transcript: &mut impl FnMut(String) -> Result<(), String>,
+    on_transcript: &mut impl FnMut(Transcript) -> Result<(), String>,
 ) -> Result<(), String> {
     while let Some(segment) = vad.front() {
         let text = transcribe(recognizer, SAMPLE_RATE, segment.samples())?;
         vad.pop();
         if !text.is_empty() {
-            on_transcript(text)?;
+            let language = detect_language(&text);
+            on_transcript(Transcript { language, text })?;
         }
     }
     Ok(())
@@ -123,6 +125,7 @@ pub(super) fn load_vad(model: &Path) -> Result<VoiceActivityDetector, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apple_bridge::Language;
     use crate::speech::{MODEL_DIR, load_recognizer};
     use std::path::PathBuf;
     use std::sync::mpsc;
@@ -147,7 +150,7 @@ mod tests {
         audio: &[f32],
         sample_rate: i32,
         max_segment_samples: usize,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<Vec<Transcript>, String> {
         let recognizer = load_recognizer(&model_dir()).unwrap();
         let vad = load_vad(&models_dir().join("silero_vad.onnx")).unwrap();
         let resampler = (sample_rate != SAMPLE_RATE)
@@ -164,8 +167,8 @@ mod tests {
             resampler,
             &vad,
             &recognizer,
-            |text| {
-                transcripts.push(text);
+            |transcript| {
+                transcripts.push(transcript);
                 Ok(())
             },
             max_segment_samples,
@@ -190,10 +193,22 @@ mod tests {
         // Punctuation can differ slightly from decoding each file whole, so check the endings.
         assert_eq!(transcripts.len(), 2, "{transcripts:?}");
         assert!(
-            transcripts[0].ends_with("frequently 频繁的。"),
+            transcripts[0].text.ends_with("frequently 频繁的。"),
             "{transcripts:?}"
         );
-        assert!(transcripts[1].ends_with("什么意思啊？"), "{transcripts:?}");
+        assert!(
+            transcripts[1].text.ends_with("什么意思啊？"),
+            "{transcripts:?}"
+        );
+        let languages: Vec<_> = transcripts.iter().map(|t| t.language).collect();
+        assert_eq!(
+            languages,
+            [
+                Some(Language::SimplifiedChinese),
+                Some(Language::SimplifiedChinese)
+            ],
+            "{transcripts:?}"
+        );
     }
 
     /// Cutting a segment mid-speech once left the VAD producing an empty segment, whose decode
@@ -210,7 +225,10 @@ mod tests {
         let cut = run_worker(&audio, SAMPLE_RATE, two_seconds).unwrap();
 
         assert!(cut.len() > uncut.len(), "{uncut:?}\n{cut:?}");
-        assert!(cut.last().unwrap().ends_with("什么意思啊？"), "{cut:?}");
+        assert!(
+            cut.last().unwrap().text.ends_with("什么意思啊？"),
+            "{cut:?}"
+        );
     }
 
     #[test]
