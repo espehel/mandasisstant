@@ -15,15 +15,15 @@ Translation framework: offline, no API costs.
 
 | Path | What |
 | --- | --- |
-| `src/` | React + TypeScript frontend (Vite) |
-| `src-tauri/` | Tauri v2 Rust backend; `build.rs` compiles and links the Swift package via swift-rs |
-| `src-tauri/src/lib.rs` | App setup, managed session state and command registration |
-| `src-tauri/src/commands.rs` | Tauri handlers that create a reusable session and serialize start/stop operations |
-| `src-tauri/src/speech.rs` | Recognizer loading and individual speech-segment decoding (sherpa-onnx) |
-| `src-tauri/src/speech/session.rs` | Reusable session lifecycle: create once, start and stop listening |
-| `src-tauri/src/speech/microphone.rs` | Microphone capture (cpal) and downmixing to mono |
-| `src-tauri/src/speech/transcription.rs` | Listening worker: resampling, voice activity detection and ordered transcripts |
-| `scripts/fetch-models.sh` | Downloads the speech and VAD models into `src-tauri/models/` (gitignored) |
+| `ui/` | React + TypeScript frontend (Vite) |
+| `core/` | Tauri v2 Rust backend; `build.rs` compiles and links the Swift package via swift-rs |
+| `core/src/lib.rs` | App setup, managed session state and command registration |
+| `core/src/commands.rs` | Tauri handlers that create a reusable session and serialize start/stop operations |
+| `core/src/speech.rs` | Recognizer loading and individual speech-segment decoding (sherpa-onnx) |
+| `core/src/speech/session.rs` | Reusable session lifecycle: create once, start and stop listening |
+| `core/src/speech/microphone.rs` | Microphone capture (cpal) and downmixing to mono |
+| `core/src/speech/transcription.rs` | Listening worker: resampling, voice activity detection and ordered transcripts |
+| `scripts/fetch-models.sh` | Downloads the speech and VAD models into `core/models/` (gitignored) |
 | `AppleBridge/` | Swift package |
 | `AppleBridge/Sources/AppleBridgeCore` | Translation and microphone-permission logic as a plain async Swift API |
 | `AppleBridge/Sources/AppleBridgeFFI` | Thin `@_cdecl` wrappers around Core, called from Rust |
@@ -31,13 +31,13 @@ Translation framework: offline, no API costs.
 
 ### Deployment target
 
-The minimum macOS version (26.0) is set in four places, and `src-tauri/build.rs` fails the
+The minimum macOS version (26.0) is set in four places, and `core/build.rs` fails the
 build if they disagree:
 
 - `AppleBridge/Package.swift`: `platforms: [.macOS(.v26)]`
-- `src-tauri/build.rs`: `MACOS_MIN_VERSION` (passed to swift-rs `SwiftLinker`)
-- `src-tauri/tauri.conf.json`: `bundle.macOS.minimumSystemVersion`
-- `src-tauri/.cargo/config.toml`: `MACOSX_DEPLOYMENT_TARGET` (`tauri dev` ignores the bundle setting)
+- `core/build.rs`: `MACOS_MIN_VERSION` (passed to swift-rs `SwiftLinker`)
+- `core/tauri.conf.json`: `bundle.macOS.minimumSystemVersion`
+- `core/.cargo/config.toml`: `MACOSX_DEPLOYMENT_TARGET` (`tauri dev` ignores the bundle setting)
 
 ## Build and run
 
@@ -45,15 +45,15 @@ build if they disagree:
 npm install
 ./scripts/fetch-models.sh   # once: speech and VAD models (~137 MB download), checksum-verified
 npm run tauri dev           # dev mode with hot reload
-npm run tauri build         # release .app in src-tauri/target/release/bundle/macos/
+npm run tauri build         # release .app in core/target/release/bundle/macos/
 ```
 
-The app bundles `src-tauri/models/` as a resource, so the build fails until the fetch script
+The app bundles `core/models/` as a resource, so the build fails until the fetch script
 has run. The first Rust build also needs network access: the `sherpa-onnx` crate downloads its
 prebuilt static library (which includes onnxruntime) into `target/`. After that, everything
 runs offline.
 
-The Swift package is built automatically by `src-tauri/build.rs` (into Cargo's `OUT_DIR`) and
+The Swift package is built automatically by `core/build.rs` (into Cargo's `OUT_DIR`) and
 rebuilt whenever anything under `AppleBridge/` changes. That includes `AppleBridge/.build`, so
 running `swift build` there also triggers a short Rust rebuild on the next `cargo`/`tauri` run.
 

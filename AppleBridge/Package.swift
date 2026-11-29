@@ -2,10 +2,10 @@
 import PackageDescription
 
 // Deployment target: macOS 26.0. Keep in sync with
-//   - src-tauri/build.rs            (MACOS_MIN_VERSION, passed to SwiftLinker)
-//   - src-tauri/tauri.conf.json     (bundle.macOS.minimumSystemVersion)
-//   - src-tauri/.cargo/config.toml  (MACOSX_DEPLOYMENT_TARGET)
-// src-tauri/build.rs fails the build if these drift apart.
+//   - core/build.rs            (MACOS_MIN_VERSION, passed to SwiftLinker)
+//   - core/tauri.conf.json     (bundle.macOS.minimumSystemVersion)
+//   - core/.cargo/config.toml  (MACOSX_DEPLOYMENT_TARGET)
+// core/build.rs fails the build if these drift apart.
 let package = Package(
     name: "AppleBridge",
     platforms: [.macOS(.v26)],
@@ -17,7 +17,7 @@ let package = Package(
     ],
     dependencies: [
         // Swift half of swift-rs (SRString etc.). Keep the version identical to the
-        // `swift-rs` crate in src-tauri/Cargo.toml.
+        // `swift-rs` crate in core/Cargo.toml.
         .package(url: "https://github.com/Brendonovich/swift-rs", exact: "1.0.9"),
     ],
     targets: [

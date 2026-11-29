@@ -26,12 +26,12 @@ Example of an optional follow-up:
 
 ## Repository context
 
-- Frontend: React 19, strict TypeScript, Vite, and plain CSS in `src/`.
-- Native application: Tauri 2 and Rust in `src-tauri/`.
+- Frontend: React 19, strict TypeScript, Vite, and plain CSS in `ui/`.
+- Native application: Tauri 2 and Rust in `core/`.
 - Apple integration: Swift package in `AppleBridge/`, connected through `swift-rs`.
 - This project targets macOS 26+ on Apple Silicon. Follow `README.md` for native prerequisites; do not add other platform support unless requested.
 - Use npm and the existing `package-lock.json`. Check the manifests for current versions and scripts; do not assume commands or dependencies exist.
-- Keep the pinned `swift-rs` versions in `src-tauri/Cargo.toml` and `AppleBridge/Package.swift` aligned when changing the bridge.
+- Keep the pinned `swift-rs` versions in `core/Cargo.toml` and `AppleBridge/Package.swift` aligned when changing the bridge.
 - Keep Apple framework logic in `AppleBridgeCore` and conversion/forwarding code in `AppleBridgeFFI`. Preserve the on-device approach unless the developer requests a change.
 
 ## Everyday coding habits
@@ -88,13 +88,13 @@ Run checks appropriate to the changed behavior. Commands below are existing scri
 | Change | Check |
 | --- | --- |
 | Frontend code | `npm run build` (TypeScript check and Vite build) |
-| Rust code | From `src-tauri/`: `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings` |
-| Rust behavior/tests | From `src-tauri/`: `cargo test` |
+| Rust code | From `core/`: `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings` |
+| Rust behavior/tests | From `core/`: `cargo test` |
 | Swift bridge | From `AppleBridge/`: `swift build`; `swift run bridge-test` for the existing smoke CLI |
 | Native integration or UI behavior | `npm run tauri dev`; exercise the affected flow in the actual app |
 | Packaging or release configuration | `npm run tauri build` |
 
-Run Cargo commands **inside `src-tauri/`** so its `.cargo/config.toml` is loaded. Native checks need the macOS/Swift toolchain described in `README.md`. Browser-only `npm run dev` does not verify native commands or permissions.
+Run Cargo commands **inside `core/`** so its `.cargo/config.toml` is loaded. Native checks need the macOS/Swift toolchain described in `README.md`. Browser-only `npm run dev` does not verify native commands or permissions.
 
 - There are currently no frontend lint or test scripts. Do not invent successful checks or add a test framework for a documentation or cosmetic change.
 - Add focused tests for meaningful logic, regressions, and failure paths when warranted. Test observable behavior rather than implementation details; avoid redundant snapshots and mocks of everything.

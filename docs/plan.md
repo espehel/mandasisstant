@@ -5,13 +5,13 @@ Build a macOS desktop app that translates between English and Mandarin Chinese f
 
 ## Architecture
 - **Tauri v2** app with a React + TypeScript frontend.
-- **Speech recognition in Rust** (`src-tauri/src/speech.rs` and `speech/`): the official `sherpa-onnx` crate handles voice activity detection (VAD) and recognition, and `cpal` captures the microphone. A reusable `Session` owns the recognizer and starts/stops listening.
-- **Swift package** (`AppleBridge/`) in the same repo, linked into the Rust backend with the **swift-rs** crate (compiled via `SwiftLinker` in `build.rs`). It covers Apple framework work only: translation and the microphone permission request.
+- **Speech recognition in Rust** (`core/src/speech.rs` and `speech/`): the official `sherpa-onnx` crate handles voice activity detection (VAD) and recognition, and `cpal` captures the microphone. A reusable `Session` owns the recognizer and starts/stops listening.
+- **Swift package** (`AppleBridge/`) in the same repo, linked into the Rust backend with the **swift-rs** crate (compiled via `SwiftLinker` in `build.rs`). It covers Apple framework work only: language detection, translation and the microphone permission request.
 - Swift package targets:
-  - `AppleBridgeCore`: translation and microphone-permission logic as a clean, plain async Swift API. No FFI concerns here.
+  - `AppleBridgeCore`: language-detection, translation and microphone-permission logic as a clean, plain Swift API (async where the Apple API is). No FFI concerns here.
   - `AppleBridgeFFI`: thin `@_cdecl` wrappers that only convert types and forward calls to Core.
   - `bridge-test`: small executable that calls Core directly and prints results, for testing without Tauri.
-- `lib.rs` registers the command handlers and their `SessionState`. The speech commands are `create_session`, `start_listening` and `stop_listening`; `translate` is planned for Phase 6. `create_session` initializes the session once without opening the microphone. Start/stop reuse it. From Phase 3 on, transcripts stream to the frontend over a `tauri::ipc::Channel` passed to `start_listening` (ordered, scoped to one listening run, no global listener to clean up).
+- `lib.rs` registers the command handlers and their `SessionState`. The speech commands are `create_session`, `start_listening` and `stop_listening`; `translate` is planned for Phase 6. `create_session` initializes the session once without opening the microphone. Start/stop reuse it. From Phase 3 on, transcripts stream to the frontend over a `tauri::ipc::Channel` passed to `start_listening` (ordered, scoped to one listening run, no global listener to clean up). From Phase 4, each message is a `Transcript` holding the text and its detected language.
 - Pinyin is generated in the frontend with the `pinyin-pro` npm package.
 
 Speech data flow (from Phase 3):
@@ -21,9 +21,10 @@ cpal input callback (device's native rate, downmixed to mono f32)
   → std mpsc channel
   → session worker thread (owns the VAD and uses the shared recognizer)
       resample to 16 kHz → Silero VAD (512-sample windows)
-      each finished speech segment → X-ASR OfflineRecognizer → transcript
-  → Channel<string> → React
-      (Phase 7: → invoke("translate") → Swift Translation → pinyin-pro)
+      each finished speech segment → X-ASR OfflineRecognizer → text
+      (Phase 4: text → AppleBridge NLLanguageRecognizer → Transcript { language, text })
+  → Channel<string> (Channel<Transcript> from Phase 4) → React
+      (Phase 7: → invoke("translate") from the detected language → Swift Translation → pinyin-pro)
 ```
 
 ## Speech recognition design
@@ -57,19 +58,20 @@ Alternatives considered:
 | sherpa-onnx Swift API inside `AppleBridgeCore` | Needs an xcframework in SwiftPM plus Swift → Rust streaming callbacks. The Rust crate avoids both. |
 | `shared` linking | Means shipping two dylibs in `Contents/Frameworks` and handling rpath. Static avoids both. |
 
-Unverified until Phases 2–3:
-- Decode speed on the target Mac, which sets how long a transcript takes to appear after each pause. No Apple Silicon numbers are published.
-- X-ASR's actual punctuation and simplified-character output.
-- Whether audio starts flowing mid-recording once the user accepts macOS's automatic permission prompt.
-- VAD settings that suit natural pauses.
+Verified in Phases 2–3: X-ASR outputs punctuation, English casing and simplified Chinese (covered by the speech tests in `core/src/speech.rs` and `transcription.rs`).
+
+Still open:
+- Decode speed on the target Mac, which sets how long a transcript takes to appear after each pause. The app logs each segment's decode time to stderr; use it to tune `NUM_THREADS`.
+- VAD settings that suit natural pauses. The current values live in `load_vad` in `transcription.rs`; raise `min_silence_duration` if sentences get cut into clauses.
+- Whether audio starts flowing mid-recording once the user accepts macOS's automatic permission prompt. Phase 7's explicit permission request makes this moot.
 
 ## Constraints
 - Target **macOS 26 (Tahoe)** minimum, on Apple Silicon. Use the same deployment target in `Package.swift`, the swift-rs `SwiftLinker` config, and `bundle.macOS.minimumSystemVersion` in `tauri.conf.json`.
 - Translation framework: on macOS 26, create `TranslationSession` directly in code (no SwiftUI `.translationTask`). Use `LanguageAvailability` to check whether the English and Chinese language packs are installed, and surface a clear error if they aren't.
 - Speech: on-device only, using `sherpa-onnx` (default `static` feature) and `cpal`, as described above. The first Rust build needs network access to fetch the prebuilt sherpa-onnx library.
 - Model files are not committed:
-  - `scripts/fetch-models.sh` downloads the pinned files, checks their pinned SHA-256 (from GitHub's release-asset digest), and extracts them into `src-tauri/models/` (gitignored).
-  - The app bundles `src-tauri/models/` via `bundle.resources` and resolves it with `BaseDirectory::Resource`, which also works under `tauri dev`.
+  - `scripts/fetch-models.sh` downloads the pinned files, checks their pinned SHA-256 (from GitHub's release-asset digest), and extracts them into `core/models/` (gitignored).
+  - The app bundles `core/models/` via `bundle.resources` and resolves it with `BaseDirectory::Resource`, which also works under `tauri dev`.
   - A missing resource fails the build, so fresh clones run the fetch script first.
   - This setup-time download is the only network use. The app itself runs offline.
 - Never feed a different sample rate into an existing sherpa-onnx stream: the library exits the whole process. Fix the rate per recording or session.
@@ -78,16 +80,15 @@ Unverified until Phases 2–3:
   - Until Phase 7, rely on macOS's automatic prompt on first capture, and report a recording or session that captured only zeros as a microphone-access error.
   - From Phase 7, request access explicitly through `AVAudioApplication` in `AppleBridgeCore` before opening the mic.
   - Under `tauri dev`, the prompt and the grant belong to the terminal app.
-  - Keep `NSMicrophoneUsageDescription` in `src-tauri/Info.plist` and the `com.apple.security.device.audio-input` entitlement for hardened runtime.
+  - Keep `NSMicrophoneUsageDescription` in `core/Info.plist` and the `com.apple.security.device.audio-input` entitlement for hardened runtime.
   - Remove `NSSpeechRecognitionUsageDescription`, since the Speech framework is no longer used.
 - Threading:
-  - Phase 2's single decode is finite work, so run it in `spawn_blocking`.
-  - Phase 3's session worker is long-lived, so it gets its own `std::thread`.
+  - The session worker is long-lived, so it gets its own `std::thread` and decodes each finished segment there.
   - Only one thread at a time uses the recognizer and VAD. The cpal callback only downmixes and sends.
   - Commands are `async`; blocking model loading, microphone setup, worker joins and FFI calls run in `spawn_blocking`.
   - An async mutex serializes session creation and start/stop through completion, including loading and worker joins. Callers wait asynchronously; the owned guard moves into `spawn_blocking` so another operation cannot begin before the native work finishes.
 - Strings passed across the Swift FFI must be freed correctly.
-- Don't rely on memory for API details that may have changed. That includes Tauri v2 config, swift-rs usage, the sherpa-onnx Rust API, cpal 0.18, and the macOS 26 Translation and AVFAudio APIs. The official sherpa-onnx examples pin cpal 0.16: in 0.18, `play()` is required and `SampleRate` is a plain `u32`. Check current docs or crate sources when unsure.
+- Don't rely on memory for API details that may have changed. That includes Tauri v2 config, swift-rs usage, ts-rs 12, the sherpa-onnx Rust API, cpal 0.18, and the macOS 26 NaturalLanguage, Translation and AVFAudio APIs. The official sherpa-onnx examples pin cpal 0.16: in 0.18, `play()` is required and `SampleRate` is a plain `u32`. Check current docs or crate sources when unsure.
 - No paid or cloud APIs.
 
 ## Phases
@@ -99,8 +100,8 @@ Work through these in order. **After each phase, stop, summarize what you did an
 - Done when: the empty Tauri app runs with `npm run tauri dev`, and `swift build` succeeds for the package.
 
 ### Phase 2: Push-to-talk speech-to-text - Done
-- Add `sherpa-onnx` to `src-tauri/Cargo.toml` and confirm it links into the app next to the Swift static library.
-- Add `scripts/fetch-models.sh` (the X-ASR model for now), gitignore `src-tauri/models/`, and bundle it as a resource.
+- Add `sherpa-onnx` to `core/Cargo.toml` and confirm it links into the app next to the Swift static library.
+- Add `scripts/fetch-models.sh` (the X-ASR model for now), gitignore `core/models/`, and bundle it as a resource.
 - In `speech.rs`:
   - Load the `OfflineRecognizer` once, on first use, and reuse it. `create` returns `None` on a bad config, so report a clear error naming the model directory and any missing file. Start with `num_threads = 2`.
   - Record from the default input device with cpal at its native config. In the callback, downmix to mono and send the chunk over an mpsc channel. Call `play()` on the stream.
@@ -120,7 +121,7 @@ Work through these in order. **After each phase, stop, summarize what you did an
   - Pressing Record, speaking a sentence in English or Mandarin, and pressing Stop shows the correct transcript with punctuation, with Mandarin in simplified characters.
   - A denied mic shows the microphone-access error.
 
-### Phase 3: Long-lived sessions with VAD - TODO
+### Phase 3: Long-lived sessions with VAD - Done
 - Add `silero_vad.onnx` to the fetch script.
 - Turn the recording into a session: the mic stays open from Start until Stop.
 - The reusable session is created separately by `create_session`; stopping listening retains it and its loaded recognizer for the next Start.
@@ -138,10 +139,41 @@ Work through these in order. **After each phase, stop, summarize what you did an
   - Stopping mid-sentence still transcribes that sentence.
   - A session of several minutes stays responsive.
 
-### Phase 4: Prove the FFI pipeline - TODO
-- Add one trivial FFI function in Swift that returns `"hello from Swift"`.
-- Call it from a Tauri command via swift-rs and display it in the frontend.
-- Done when: the string shows in the UI under both `tauri dev` and a `tauri build` bundle.
+### Phase 4: Detect each transcript's language - TODO
+This replaces a "hello from Swift" placeholder: detection is the first real call through the Swift FFI, so it also proves the swift-rs pipeline in the app and the bundle.
+
+- Swift:
+  - `AppleBridgeCore`: `detectLanguage(of text: String) -> NLLanguage?`.
+    - Create a fresh `NLLanguageRecognizer` per call. Instances aren't documented as thread-safe, and creating one is cheap.
+    - Set `languageConstraints = [.english, .simplifiedChinese]`, call `processString`, and return `dominantLanguage`.
+    - Return `nil` when there's no answer or the answer is `.undetermined`. Use `bridge-test` to check that text without letters (`123。`) gets `nil`, since short transcripts like that do occur.
+  - `AppleBridgeFFI`: `@_cdecl("detect_language")` takes an `SRString` and returns `SRString?`: the `NLLanguage` raw value (`"en"` or `"zh-Hans"`), or `nil`.
+  - `bridge-test`: print the detected language for an English sentence, a Mandarin sentence, a mixed sentence (`昨天是 Monday, today is 礼拜二。`) and a digits-only string.
+- Rust:
+  - New `core/src/apple_bridge.rs` holds the `swift!` declaration and a safe `detect_language(text: &str) -> Option<Language>`.
+    - It maps the returned code to `Language`. Any other code becomes `None`.
+    - Document the FFI assumptions there: the argument is only borrowed for the call, Rust owns the returned `SRString` and swift-rs releases it on drop, and the call is safe from any thread.
+  - The same module defines `Language`, with `English` serialized as `"en"` and `SimplifiedChinese` as `"zh-Hans"` via `#[serde(rename)]`. These are the identifiers Apple Translation uses in Phases 5–7.
+  - `speech::Transcript { language: Option<Language>, text: String }` is the channel payload. `language` is `None` when the recognizer can't tell.
+  - The session worker detects the language of each non-empty transcript before sending it, and `start_listening` takes `Channel<Transcript>` instead of `Channel<String>`. Detection is synchronous and fast, so it stays on the worker thread.
+- Generated TypeScript types with `ts-rs` 12:
+  - `Language` and `Transcript` derive `Serialize` and `ts_rs::TS` with `#[ts(export)]`.
+  - Set `TS_RS_EXPORT_DIR = { value = "../ui/bindings", relative = true }` in `core/.cargo/config.toml`. Then `cargo test export_bindings` writes:
+    - `ui/bindings/Language.ts` (`"en" | "zh-Hans"`)
+    - `ui/bindings/Transcript.ts` (`{ language: Language | null, text: string }`)
+  - Commit the generated files: `npm run build` and `tauri build` compile the frontend without running Cargo tests first.
+- Frontend:
+  - `ui/speech.ts` re-exports `Transcript` and creates a `Channel<Transcript>`. Components import the type from there.
+  - `ui/sessions.ts` stores `Transcript` objects. Sessions saved before this phase hold plain strings, so validation drops them and the next save removes them. Don't add a migration.
+  - The session screen shows a small label on each transcript (`EN` or `中文`, none when `language` is `null`). It also sets each item's `lang` attribute, so VoiceOver and font selection for Chinese characters use the right language.
+  - The welcome screen's preview reads `text`.
+- Done when:
+  - `swift run bridge-test` prints `en` and `zh-Hans` for the English and Mandarin sentences, a language for the mixed sentence, and no language for the digits-only string.
+  - `cargo test` passes. It includes new tests for `detect_language` (English, Mandarin, no letters), and the worker test now also checks each transcript's language.
+  - Running `cargo test export_bindings` again leaves `ui/bindings/` unchanged.
+  - Under `tauri dev` and in a `tauri build` bundle:
+    - Speaking an English sentence and then a Mandarin one shows each transcript with the correct label.
+    - Sessions saved before this phase are gone from the side menu, without an error.
 
 ### Phase 5: Core translation logic - TODO
 - Implement translation in `AppleBridgeCore` (en ↔ zh-Hans), including the language-availability check.
@@ -149,15 +181,17 @@ Work through these in order. **After each phase, stop, summarize what you did an
 - Done when: `swift run bridge-test` prints correct translations.
 
 ### Phase 6: Text translation in the app - TODO
-- Add a `translate` Tauri command that calls Core through FFI, replacing the Phase 4 hello function.
+- Add a `translate` Tauri command that calls Core through the Phase 4 bridge, with the source and target given as Phase 4's `Language`.
 - Extend the UI with:
   - A text input.
-  - A language toggle. It sets the translation direction only; the speech model is bilingual and needs no language.
+  - A language toggle. It sets the direction for typed text only: the speech model is bilingual, and session transcripts translate from their detected language (Phase 7).
   - An output showing the translation, Chinese characters and pinyin (via `pinyin-pro`, with tone marks).
 - Done when: typed text translates in both directions in the app, with pinyin for the Chinese side.
 
 ### Phase 7: Speech → translation in the bundled app - TODO
-- Translate each session transcript as it arrives, in the toggle's direction, and show the translation and pinyin next to it.
+- Translate each session transcript as it arrives, from its detected language (Phase 4) into the other one, and show the translation next to it.
+  - Show pinyin for whichever side is Chinese: the transcript itself or its translation.
+  - Show a transcript whose `language` is `null` without a translation.
 - Microphone permission:
   - Add `requestMicrophoneAccess()` to `AppleBridgeCore` (using `AVAudioApplication`) with a thin FFI wrapper.
   - Call it in `start_listening` before opening the mic.
@@ -166,14 +200,16 @@ Work through these in order. **After each phase, stop, summarize what you did an
 - Set `bundle.macOS.signingIdentity` to `"-"` so local builds are ad-hoc signed with hardened runtime and entitlements applied. Unsigned builds skip both.
 - Done when, in the bundled `.app`:
   - The first Start shows the permission prompt for Mandasisstant before recording begins.
-  - Each spoken sentence shows its transcript, translation and pinyin, in both directions.
+  - In one session, without touching the toggle, English and Mandarin sentences each show their transcript, translation and pinyin.
   - Denying permission shows the error.
   - To retest: `tccutil reset Microphone no.noteless.mandasisstant`.
 
 ## Conventions
-- Keep `AppleBridgeFFI` thin; Apple framework logic belongs in Core. Speech logic lives in `src-tauri/src/speech.rs` (recognizer loading and segment decoding) and `src-tauri/src/speech/`: `session.rs` owns the reusable lifecycle, `microphone.rs` captures/downmixes audio, and `transcription.rs` runs resampling and VAD.
-- `lib.rs` wires up managed state and command registration. Tauri handlers live in `src-tauri/src/commands.rs`: they serialize session operations, resolve bundled paths, move blocking work to `spawn_blocking`, and turn `Channel`s into callbacks. The speech modules don't depend on Tauri.
-- Each feature's commands have a matching TypeScript module that owns their `invoke` calls and payload types (`src/speech.ts`). Components call those functions, never `invoke` directly.
+- Keep `AppleBridgeFFI` thin; Apple framework logic belongs in Core. Speech logic lives in `core/src/speech.rs` (recognizer loading and segment decoding) and `core/src/speech/`: `session.rs` owns the reusable lifecycle, `microphone.rs` captures/downmixes audio, and `transcription.rs` runs resampling and VAD.
+- `lib.rs` wires up managed state and command registration. Tauri handlers live in `core/src/commands.rs`: they serialize session operations, resolve bundled paths, move blocking work to `spawn_blocking`, and turn `Channel`s into callbacks. The speech modules don't depend on Tauri.
+- Each feature's commands have a matching TypeScript module that owns their `invoke` calls and payload types (`ui/speech.ts`). Components call those functions, never `invoke` directly.
+- On the Rust side of the bridge, `core/src/apple_bridge.rs` holds the swift-rs declarations and exposes safe functions over plain Rust types. FFI and `unsafe` code stay in that module.
+- Rust types sent to the frontend derive `ts_rs::TS` with `#[ts(export)]`. The generated files in `ui/bindings/` are committed and never edited by hand; regenerate them with `cargo test export_bindings` from `core/`. The feature's TypeScript module re-exports them.
 - `sherpa-onnx` is the only ML runtime. Don't add the `ort` crate or `sherpa-rs`: their onnxruntime and protobuf symbols would clash with the static library.
 - Write a short README section documenting how to build, fetch the models, run `bridge-test`, install the Translation language packs (System Settings → General → Language & Region → Translation Languages), and reset the microphone permission. Credit sherpa-onnx and X-ASR (both Apache-2.0) and Silero VAD (MIT).
 
@@ -203,3 +239,6 @@ Not part of the phases above. Pick it up only after Phase 7, and only if I ask f
 - cpal changes: https://github.com/RustAudio/cpal/blob/master/CHANGELOG.md
 - Mic permission behavior: https://developer.apple.com/documentation/avfaudio/avaudioapplication/requestrecordpermission(completionhandler:)
 - Tauri channels and resources: https://v2.tauri.app/develop/calling-frontend/, https://v2.tauri.app/develop/resources/
+- Language detection: https://developer.apple.com/documentation/naturallanguage/nllanguagerecognizer
+- swift-rs strings, optionals and ownership: https://github.com/Brendonovich/swift-rs
+- ts-rs: https://docs.rs/ts-rs/12.0.1/ts_rs/

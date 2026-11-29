@@ -1,10 +1,10 @@
 #!/bin/sh
-# Downloads the pinned speech models into src-tauri/models/ (gitignored, bundled as an app resource).
+# Downloads the pinned speech models into core/models/ (gitignored, bundled as an app resource).
 # Run once after cloning; `tauri dev`/`tauri build` fail until the models are present.
 set -eu
 
 RELEASE_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
-MODELS_DIR="$(cd "$(dirname "$0")/.." && pwd)/src-tauri/models"
+MODELS_DIR="$(cd "$(dirname "$0")/.." && pwd)/core/models"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

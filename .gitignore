@@ -28,4 +28,4 @@ AppleBridge/.build/
 AppleBridge/.swiftpm/
 
 # Speech models, downloaded by scripts/fetch-models.sh
-src-tauri/models/
+core/models/
