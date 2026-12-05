@@ -47,6 +47,13 @@ public func translate(text: SRString, source: SRString, target: SRString) -> Tra
     }
 }
 
+/// Returns whether the app may record from the microphone. Blocks until the user answers macOS's
+/// prompt, which only the first call shows.
+@_cdecl("request_microphone_access")
+public func requestMicrophoneAccess() -> Bool {
+    waitFor { await AppleBridge.requestMicrophoneAccess() }
+}
+
 /// Runs `operation` and blocks the calling thread until it finishes, so async Core functions can
 /// back synchronous C entry points.
 ///

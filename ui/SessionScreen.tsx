@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
-import type { Session } from "./sessions";
+import { useEffect, useRef, type ReactNode } from "react";
+import LanguageText from "./LanguageText";
+import type { Session, SessionTranscript, TranscriptTranslation } from "./sessions";
 import type { Language } from "./speech";
 
 export type Mic =
@@ -16,6 +17,7 @@ type SessionScreenProps = {
   hearingSpeech: boolean;
   onPlay: () => void;
   onPause: () => void;
+  onRetryTranslation: (transcriptId: string) => void;
 };
 
 export default function SessionScreen({
@@ -24,6 +26,7 @@ export default function SessionScreen({
   hearingSpeech,
   onPlay,
   onPause,
+  onRetryTranslation,
 }: SessionScreenProps) {
   const isListening = mic.kind === "listening";
   const isBusy = mic.kind === "starting" || mic.kind === "stopping";
@@ -31,44 +34,34 @@ export default function SessionScreen({
   // closed, so a worker that failed before reporting the end can't leave it behind.
   const showsSpeech = hearingSpeech && (isListening || mic.kind === "stopping");
   const transcriptEnd = useRef<HTMLDivElement>(null);
-  const transcriptCount = session.transcripts.length;
 
-  // Keep the newest transcript, or the speech indicator, in view.
+  // Keep the newest transcript, its translation, or the speech indicator in view.
   useEffect(() => {
     transcriptEnd.current?.scrollIntoView({ block: "end" });
-  }, [transcriptCount, showsSpeech]);
+  }, [session.transcripts, showsSpeech]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <main className="flex-1 overflow-y-auto rounded-box bg-base-100">
-        <div className="mx-auto max-w-2xl px-6 py-8">
+        <div className="mx-auto max-w-5xl px-6 py-8">
           <div aria-live="polite">
-            {transcriptCount > 0 || showsSpeech ? (
-              <ol className="space-y-4">
-                {session.transcripts.map((transcript, index) => (
-                  // Transcripts are only ever appended, so an index is a stable key.
-                  <li key={index} className="flex items-baseline gap-3">
-                    {/* Fixed width keeps the texts aligned, with or without a label. */}
-                    <span className="w-12 shrink-0">
-                      {transcript.language && (
-                        <span lang={transcript.language} className="badge badge-ghost badge-sm">
-                          {languageLabels[transcript.language]}
-                        </span>
-                      )}
-                    </span>
-                    <p
-                      lang={transcript.language ?? undefined}
-                      className="text-2xl leading-relaxed"
-                    >
-                      {transcript.text}
-                    </p>
-                  </li>
+            {session.transcripts.length > 0 || showsSpeech ? (
+              // Rows share the list's columns (subgrid), so times and texts line up across rows.
+              <ol className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] gap-x-6 gap-y-5">
+                {session.transcripts.map((transcript) => (
+                  <TranscriptRow
+                    key={transcript.id}
+                    transcript={transcript}
+                    sessionStartedAt={session.startedAt}
+                    onRetryTranslation={() => onRetryTranslation(transcript.id)}
+                  />
                 ))}
                 {showsSpeech && <SpeechIndicator />}
               </ol>
             ) : (
               <p className="text-center text-base-content/60">
-                Speak English or Mandarin. Each sentence appears here after a short pause.
+                Speak English or Mandarin. Each sentence appears here with its translation after a
+                short pause.
               </p>
             )}
           </div>
@@ -100,17 +93,134 @@ export default function SessionScreen({
   );
 }
 
-const languageLabels: Record<Language, string> = { en: "EN", "zh-Hans": "中文" };
+/** English on the left, Chinese on the right. */
+const columnLanguages: Language[] = ["en", "zh-Hans"];
+
+const rowClass = "col-span-3 grid grid-cols-subgrid items-baseline";
+const textClass = "text-xl leading-relaxed";
+
+/** A transcript and its translation side by side, the spoken one marked. */
+function TranscriptRow({
+  transcript,
+  sessionStartedAt,
+  onRetryTranslation,
+}: {
+  transcript: SessionTranscript;
+  sessionStartedAt: number;
+  onRetryTranslation: () => void;
+}) {
+  // Clamped because the system clock can be set back during a session.
+  const elapsedSeconds = Math.max(
+    0,
+    Math.floor((transcript.receivedAt - sessionStartedAt) / 1000),
+  );
+
+  return (
+    <li className={rowClass}>
+      <time
+        dateTime={`PT${elapsedSeconds}S`}
+        className="text-sm text-base-content/50 tabular-nums"
+      >
+        {formatElapsed(elapsedSeconds)}
+      </time>
+      {transcript.language === null ? (
+        <Side spoken className="col-span-2">
+          <p className={textClass}>{transcript.text}</p>
+        </Side>
+      ) : (
+        columnLanguages.map((language) =>
+          language === transcript.language ? (
+            <Side key={language} spoken>
+              <LanguageText language={language} text={transcript.text} className={textClass} />
+            </Side>
+          ) : (
+            <Side key={language} spoken={false}>
+              <TranslationText
+                language={language}
+                translation={transcript.translation}
+                onRetry={onRetryTranslation}
+              />
+            </Side>
+          ),
+        )
+      )}
+    </li>
+  );
+}
+
+/** `mm:ss`, or `h:mm:ss` from an hour on. */
+function formatElapsed(totalSeconds: number) {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutesAndSeconds = [Math.floor(totalSeconds / 60) % 60, totalSeconds % 60]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
+  return hours > 0 ? `${hours}:${minutesAndSeconds}` : minutesAndSeconds;
+}
+
+function TranslationText({
+  language,
+  translation,
+  onRetry,
+}: {
+  language: Language;
+  translation: TranscriptTranslation;
+  onRetry: () => void;
+}) {
+  switch (translation.kind) {
+    case "translating":
+      // Hidden from screen readers: the live region announces the translation that replaces it.
+      return (
+        <span aria-hidden="true" className="loading loading-dots loading-sm text-base-content/40" />
+      );
+    case "done":
+      return <LanguageText language={language} text={translation.text} className={textClass} />;
+    case "failed":
+      return (
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-sm text-error">{translation.message}</p>
+          <button
+            type="button"
+            className="btn btn-soft btn-xs"
+            aria-label="Retry translation"
+            onClick={onRetry}
+          >
+            Retry
+          </button>
+        </div>
+      );
+  }
+}
+
+/** One language's side of a row. A small microphone marks the spoken side, the original. */
+function Side({
+  spoken,
+  className = "",
+  children,
+}: {
+  spoken: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`flex items-baseline gap-2 ${className}`}>
+      {/* Fixed width keeps both sides' texts aligned, with or without the microphone. */}
+      <span className="w-3.5 shrink-0">{spoken && <SpokenIcon />}</span>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
 
 /** Inline placeholder for speech being heard and transcribed, replaced by its transcript. */
 function SpeechIndicator() {
   return (
     // Hidden from screen readers: the live region announces the transcript that replaces it.
-    <li aria-hidden="true" className="flex items-baseline gap-3">
-      <span className="w-12 shrink-0" />
-      <p className="text-2xl leading-relaxed">
-        <span className="loading loading-dots loading-md align-middle text-base-content/40" />
-      </p>
+    <li aria-hidden="true" className={rowClass}>
+      <span />
+      <Side spoken={false} className="col-span-2">
+        <p className={textClass}>
+          <span className="loading loading-dots loading-md align-middle text-base-content/40" />
+        </p>
+      </Side>
     </li>
   );
 }
@@ -142,6 +252,24 @@ function MicStatus({ mic }: { mic: Mic }) {
     case "failed":
       return <span className="text-base-content/60">Paused</span>;
   }
+}
+
+function SpokenIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      role="img"
+      className="size-3.5 text-base-content/40"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+    >
+      <title>Spoken</title>
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v4" />
+    </svg>
+  );
 }
 
 function PlayIcon() {

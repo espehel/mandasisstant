@@ -3,7 +3,13 @@ import AppHeader from "./AppHeader";
 import SessionScreen, { type Mic } from "./SessionScreen";
 import TranslateScreen from "./TranslateScreen";
 import WelcomeScreen from "./WelcomeScreen";
-import { loadSessions, saveSessions, type Session } from "./sessions";
+import {
+  loadSessions,
+  saveSessions,
+  type Session,
+  type SessionTranscript,
+  type TranscriptTranslation,
+} from "./sessions";
 import {
   createSession,
   startListening,
@@ -11,6 +17,7 @@ import {
   type ListeningEvent,
   type Transcript,
 } from "./speech";
+import { otherLanguage, translate, type Language } from "./translation";
 
 type View = { kind: "welcome" } | { kind: "translate" } | { kind: "session"; sessionId: string };
 
@@ -34,15 +41,74 @@ export default function App() {
     }
   }, [sessions]);
 
-  // Appends by id, so the trailing transcript lands in its session even after leaving it.
-  function appendTranscript(sessionId: string, transcript: Transcript) {
+  // Updates by id, so the trailing transcript and its translation land in their session even
+  // after leaving it.
+  function updateTranscripts(
+    sessionId: string,
+    update: (transcripts: SessionTranscript[]) => SessionTranscript[],
+  ) {
     setSessions((current) =>
       current.map((session) =>
-        session.id === sessionId
-          ? { ...session, transcripts: [...session.transcripts, transcript] }
-          : session,
+        session.id === sessionId ? { ...session, transcripts: update(session.transcripts) } : session,
       ),
     );
+  }
+
+  function setTranslation(sessionId: string, id: string, translation: TranscriptTranslation) {
+    updateTranscripts(sessionId, (transcripts) =>
+      transcripts.map((transcript) =>
+        transcript.id === id && transcript.language !== null
+          ? { ...transcript, translation }
+          : transcript,
+      ),
+    );
+  }
+
+  /** Translates the transcript from its detected language into the other one, then stores it. */
+  async function translateTranscript(
+    sessionId: string,
+    id: string,
+    language: Language,
+    text: string,
+  ) {
+    try {
+      const translated = await translate(text, language, otherLanguage[language]);
+      setTranslation(sessionId, id, { kind: "done", text: translated });
+    } catch (error) {
+      setTranslation(sessionId, id, { kind: "failed", message: String(error) });
+    }
+  }
+
+  function addTranscript(sessionId: string, { language, text }: Transcript) {
+    const id = crypto.randomUUID();
+    const receivedAt = Date.now();
+    if (language === null) {
+      updateTranscripts(sessionId, (transcripts) => [
+        ...transcripts,
+        { id, receivedAt, text, language },
+      ]);
+      return;
+    }
+    updateTranscripts(sessionId, (transcripts) => [
+      ...transcripts,
+      { id, receivedAt, text, language, translation: { kind: "translating" } },
+    ]);
+    void translateTranscript(sessionId, id, language, text);
+  }
+
+  function retryTranslation(sessionId: string, transcriptId: string) {
+    const transcript = sessions
+      .find((session) => session.id === sessionId)
+      ?.transcripts.find((candidate) => candidate.id === transcriptId);
+    if (
+      transcript === undefined ||
+      transcript.language === null ||
+      transcript.translation.kind !== "failed"
+    ) {
+      return;
+    }
+    setTranslation(sessionId, transcriptId, { kind: "translating" });
+    void translateTranscript(sessionId, transcriptId, transcript.language, transcript.text);
   }
 
   function handleListeningEvent(sessionId: string, event: ListeningEvent) {
@@ -51,7 +117,7 @@ export default function App() {
         setHearingSpeech(true);
         break;
       case "transcript":
-        appendTranscript(sessionId, { language: event.language, text: event.text });
+        addTranscript(sessionId, event);
         break;
       case "speechEnded":
         setHearingSpeech(false);
@@ -122,6 +188,7 @@ export default function App() {
           hearingSpeech={hearingSpeech}
           onPlay={() => listen(openSession.id)}
           onPause={pause}
+          onRetryTranslation={(transcriptId) => retryTranslation(openSession.id, transcriptId)}
         />
       ) : view.kind === "translate" ? (
         <TranslateScreen sessions={sessions} onOpenSession={openPastSession} />

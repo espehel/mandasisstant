@@ -1,8 +1,8 @@
 import { useState, type FormEvent, type KeyboardEvent } from "react";
-import { pinyin } from "pinyin-pro";
+import LanguageText from "./LanguageText";
 import PastSessions from "./PastSessions";
 import type { Session } from "./sessions";
-import { translate, type Language } from "./translation";
+import { otherLanguage, translate, type Language } from "./translation";
 
 type TranslateScreenProps = {
   sessions: Session[];
@@ -16,7 +16,6 @@ type Translation =
   | { kind: "failed"; message: string };
 
 const languageNames: Record<Language, string> = { en: "English", "zh-Hans": "中文" };
-const otherLanguage: Record<Language, Language> = { en: "zh-Hans", "zh-Hans": "en" };
 
 /** Translates typed text in the direction the toggle sets. */
 export default function TranslateScreen({ sessions, onOpenSession }: TranslateScreenProps) {
@@ -135,31 +134,6 @@ function TranslationOutput({ translation }: { translation: Translation }) {
         </div>
       );
   }
-}
-
-/** Text in `language`, with pinyin underneath when it's Chinese. */
-function LanguageText({
-  language,
-  text,
-  className,
-}: {
-  language: Language;
-  text: string;
-  className: string;
-}) {
-  return (
-    <div>
-      <p lang={language} className={`whitespace-pre-wrap ${className}`}>
-        {text}
-      </p>
-      {language === "zh-Hans" && (
-        // Keeps runs of Latin letters and digits whole instead of spacing every character.
-        <p lang="zh-Latn-pinyin" className="whitespace-pre-wrap text-base-content/60">
-          {pinyin(text, { nonZh: "consecutive" })}
-        </p>
-      )}
-    </div>
-  );
 }
 
 function SwapIcon() {

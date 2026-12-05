@@ -19,20 +19,22 @@ extension AppleBridge {
     ) async throws -> String {
         let sourceLanguage = Locale.Language(identifier: source.rawValue)
         let targetLanguage = Locale.Language(identifier: target.rawValue)
-        switch await LanguageAvailability().status(from: sourceLanguage, to: targetLanguage) {
-        case .installed:
-            break
-        case .supported:
-            throw TranslationUnavailable.notDownloaded(source: source, target: target)
-        case .unsupported:
+        if await LanguageAvailability().status(from: sourceLanguage, to: targetLanguage)
+            == .unsupported
+        {
             throw TranslationUnavailable.unsupported(source: source, target: target)
-        @unknown default:
-            // A status added after macOS 26: let the session report whatever stops it.
-            break
         }
-        // `installedSource` never downloads or asks the user to; a missing language throws.
+        // Not `.installed` isn't proof the languages are missing: right after translationd starts,
+        // it refreshes an asset and briefly reports installed languages as downloading (seen on
+        // macOS 26.7), which `status` returns as `.supported`. So the session decides: with
+        // `installedSource` it never downloads or asks the user to, and throws `notInstalled` when
+        // a language is missing.
         let session = TranslationSession(installedSource: sourceLanguage, target: targetLanguage)
-        return try await session.translate(text).targetText
+        do {
+            return try await session.translate(text).targetText
+        } catch TranslationError.notInstalled {
+            throw TranslationUnavailable.notDownloaded(source: source, target: target)
+        }
     }
 }
 

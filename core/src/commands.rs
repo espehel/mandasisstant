@@ -19,6 +19,9 @@ pub type SessionState = Arc<Mutex<Option<Session>>>;
 /// Bundled from `core/models/` by `bundle.resources` in tauri.conf.json.
 const MODELS_DIR: &str = "models";
 
+const MICROPHONE_DENIED: &str = "Microphone access is denied. Allow it in System Settings → \
+                                 Privacy & Security → Microphone, then try again.";
+
 /// Creates the reusable speech session without opening the microphone. Repeated calls reuse it.
 #[tauri::command]
 pub async fn create_session(app: AppHandle, state: State<'_, SessionState>) -> Result<(), String> {
@@ -38,9 +41,9 @@ pub async fn create_session(app: AppHandle, state: State<'_, SessionState>) -> R
     .map_err(|e| e.to_string())?
 }
 
-/// Opens the microphone and sends listening events over `on_event`, in order, until
-/// `stop_listening`: when speech starts, each transcribed segment with its detected language, and
-/// when everything heard has been transcribed.
+/// Asks for microphone access, then opens the microphone and sends listening events over
+/// `on_event`, in order, until `stop_listening`: when speech starts, each transcribed segment with
+/// its detected language, and when everything heard has been transcribed.
 #[tauri::command]
 pub async fn start_listening(
     state: State<'_, SessionState>,
@@ -53,10 +56,13 @@ pub async fn start_listening(
             .map_err(|e| format!("Couldn't send a listening event: {e}"))
     };
     spawn_blocking(move || {
-        session
+        let session = session
             .as_mut()
-            .ok_or("Create a speech session before listening.")?
-            .start_listening(send_event)
+            .ok_or("Create a speech session before listening.")?;
+        if !apple_bridge::request_microphone_access() {
+            return Err(MICROPHONE_DENIED.into());
+        }
+        session.start_listening(send_event)
     })
     .await
     .map_err(|e| e.to_string())?
