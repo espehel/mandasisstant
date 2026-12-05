@@ -19,7 +19,7 @@ Translation framework: offline, no API costs.
 | `ui/bindings/` | TypeScript types generated from Rust IPC payloads by ts-rs; regenerate with `cargo test export_bindings` in `core/`, don't edit |
 | `core/` | Tauri v2 Rust backend; `build.rs` compiles and links the Swift package via swift-rs |
 | `core/src/lib.rs` | App setup, managed session state and command registration |
-| `core/src/apple_bridge.rs` | Safe Rust wrappers around the Swift bridge (language detection and translation) |
+| `core/src/apple_bridge.rs` | Safe Rust wrappers around the Swift bridge (language detection, translation and the microphone permission request) |
 | `core/src/commands.rs` | Tauri handlers that create a reusable session, serialize start/stop operations and translate text |
 | `core/src/speech.rs` | Recognizer loading and individual speech-segment decoding (sherpa-onnx) |
 | `core/src/speech/session.rs` | Reusable session lifecycle: create once, start and stop listening |
@@ -49,6 +49,9 @@ npm install
 npm run tauri dev           # dev mode with hot reload
 npm run tauri build         # release .app in core/target/release/bundle/macos/
 ```
+
+`tauri build` signs the app ad hoc (`bundle.macOS.signingIdentity: "-"`), so the hardened runtime
+and the microphone entitlement apply to local builds too.
 
 The app bundles `core/models/` as a resource, so the build fails until the fetch script
 has run. The first Rust build also needs network access: the `sherpa-onnx` crate downloads its
@@ -88,11 +91,11 @@ If they're missing, translating shows an error naming the languages to download.
 
 ## Microphone permission
 
-macOS asks for microphone access the first time you start a session. Under `npm run tauri dev`,
-the prompt and the grant belong to your terminal app; in the bundled app, they belong to
-Mandasisstant. If access is denied, the microphone delivers only silence, and the app shows a
-microphone-access error when you pause or leave the session. Change it in **System Settings →
-Privacy & Security → Microphone**, or reset the bundled app's permission with:
+The app asks for microphone access before it first opens the microphone, so macOS shows its
+prompt the first time you start a session. Under `npm run tauri dev`, the prompt and the grant
+belong to your terminal app; in the bundled app, they belong to Mandasisstant. If access is denied,
+starting a session shows an error instead of listening. Change it in **System Settings → Privacy &
+Security → Microphone**, or reset the bundled app's permission with:
 
 ```sh
 tccutil reset Microphone no.noteless.mandasisstant

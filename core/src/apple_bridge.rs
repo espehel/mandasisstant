@@ -53,6 +53,9 @@ mod ffi {
         source: &SRString,
         target: &SRString
     ) -> SRObject<TranslationResult>);
+    // Blocks until the user answers macOS's permission prompt, which only the first call shows. It
+    // waits like `translate`, so never call it from the main thread either.
+    swift!(pub fn request_microphone_access() -> Bool);
 }
 
 /// Returns the dominant language of `text`, or `None` when it gives no clue, such as digits only.
@@ -62,12 +65,17 @@ pub fn detect_language(text: &str) -> Option<Language> {
         let text = SRString::from(text);
         // SAFETY: see the ownership and thread notes in `ffi`.
         unsafe { ffi::detect_language(&text) }
-    })?;
-    match code.as_str() {
+    });
+    let language = code.and_then(|code| match code.as_str() {
         "en" => Some(Language::English),
         "zh-Hans" => Some(Language::SimplifiedChinese),
         _ => None,
+    });
+    // Debug builds only: transcripts are private user content.
+    if cfg!(debug_assertions) {
+        eprintln!("detect_language({text:?}) -> {language:?}");
     }
+    language
 }
 
 /// Translates `text` on-device with Apple's Translation framework. Blocks until it finishes, so
@@ -86,6 +94,16 @@ pub fn translate(text: &str, from: Language, to: Language) -> Result<String, Str
         } else {
             Err(message)
         }
+    })
+}
+
+/// Returns whether the app may record from the microphone. CoreAudio doesn't report a denied
+/// microphone, it delivers silence, so ask before opening it. The first call shows macOS's prompt
+/// and blocks until the user answers, so call it from a blocking thread, never the main thread.
+pub fn request_microphone_access() -> bool {
+    autoreleasepool!({
+        // SAFETY: see the ownership and thread notes in `ffi`.
+        unsafe { ffi::request_microphone_access() }
     })
 }
 
@@ -112,5 +130,5 @@ mod tests {
 
     // `translate` has no test here: libtest blocks the main thread, and Translation answers
     // through the main dispatch queue, so the call would never return. `swift run bridge-test`
-    // covers translation itself.
+    // covers translation itself. `request_microphone_access` has none either: it can show a prompt.
 }

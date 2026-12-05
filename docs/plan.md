@@ -196,8 +196,10 @@ This replaces a "hello from Swift" placeholder: detection is the first real call
 
 ### Phase 7: Speech → translation in the bundled app - TODO
 - Translate each session transcript as it arrives, from its detected language (Phase 4) into the other one, and show the translation next to it.
+  - Each transcript is one row: the time since the session started when it arrived (from 00:00), English on the left and Chinese on the right. A small microphone marks the spoken side, the original; the other side shows the translation, a loading indicator while it runs, or why it failed with a Retry button.
   - Show pinyin for whichever side is Chinese: the transcript itself or its translation.
-  - Show a transcript whose `language` is `null` without a translation.
+  - Show a transcript whose `language` is `null` across both columns, without a translation.
+  - Sessions save each transcript's arrival time and translation, so past sessions show them too. Sessions saved before this phase fail validation and are dropped, as in Phase 4.
 - Microphone permission:
   - Add `requestMicrophoneAccess()` to `AppleBridgeCore` (using `AVAudioApplication`) with a thin FFI wrapper.
   - Call it in `start_listening` before opening the mic.

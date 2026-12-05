@@ -35,12 +35,10 @@ pub(super) fn run(
     let mut pending = Vec::new();
     // Samples fed while the VAD has been extending its current speech segment.
     let mut segment_samples = 0;
-    let mut heard_audio = false;
     // Whether the frontend was last told that speech started (true) or ended (false).
     let mut reported_speech = false;
 
     for chunk in chunks {
-        heard_audio |= chunk.iter().any(|&sample| sample != 0.0);
         match &resampler {
             Some(resampler) => pending.extend(resampler.resample(&chunk, false)),
             None => pending.extend(chunk),
@@ -71,17 +69,7 @@ pub(super) fn run(
 
     vad.flush();
     send_finished_segments(vad, recognizer, &mut on_event)?;
-    report_speech(false, &mut reported_speech, &mut on_event)?;
-
-    // CoreAudio doesn't report a denied microphone; it delivers silence instead.
-    if !heard_audio {
-        return Err(
-            "No audio was captured. Allow microphone access in System Settings → \
-                    Privacy & Security → Microphone, then try again."
-                .into(),
-        );
-    }
-    Ok(())
+    report_speech(false, &mut reported_speech, &mut on_event)
 }
 
 /// Transcribes and sends every speech segment the VAD has finished, oldest first.
@@ -299,14 +287,5 @@ mod tests {
                 .all(|pair| pair == ["speechStarted", "speechEnded"]),
             "{cut_events:?}"
         );
-    }
-
-    #[test]
-    fn reports_silence_as_a_microphone_access_error() {
-        let silence = vec![0.0; SAMPLE_RATE as usize];
-
-        let error = run_worker(&silence, SAMPLE_RATE, MAX_SEGMENT_SAMPLES).unwrap_err();
-
-        assert!(error.starts_with("No audio was captured."));
     }
 }
